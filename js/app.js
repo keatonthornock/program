@@ -85,24 +85,28 @@ function stripBOM(s){ return s && s.charCodeAt(0) === 0xFEFF ? s.slice(1) : s; }
 
 function parseCSVtoRows(text){
   text = stripBOM(text || '');
-  const lines = text.split(/\r?\n/);
   const rows = [];
-  for(const ln of lines){
-    if(ln === undefined || ln === null) continue;
-    if(ln.trim() === '') continue;
-    const parts = [];
-    let cur = '', inQ = false;
-    for(let i=0;i<ln.length;i++){
-      const ch = ln[i];
-      if(ch === '"' ) { inQ = !inQ; continue; }
-      if(ch === ',' && !inQ){
-        parts.push(cur); cur = '';
-        continue;
-      }
-      cur += ch;
+  let row = [], field = '', quoted = false;
+
+  // Only unquoted separators end a field or record. Keep embedded line breaks.
+  for(let i = 0; i <= text.length; i++){
+    const ch = text[i];
+    if(ch === '"' && quoted && text[i + 1] === '"'){
+      field += '"';
+      i++;
+    } else if(ch === '"' && (quoted || !field.trim())){
+      quoted = !quoted;
+    } else if(!quoted && ch === ','){
+      row.push(field.trim());
+      field = '';
+    } else if(i === text.length || (!quoted && (ch === '\r' || ch === '\n'))){
+      if(row.length || field.trim()) rows.push([...row, field.trim()]);
+      row = [];
+      field = '';
+      if(ch === '\r' && text[i + 1] === '\n') i++;
+    } else {
+      field += ch;
     }
-    parts.push(cur);
-    rows.push(parts.map(p => (p||'').trim()));
   }
   return rows;
 }
@@ -866,21 +870,14 @@ function getConferenceWeekendDates(adminMap, conferenceType){
   const keys = Object.keys(adminMap || {});
   const typeNeedle = (conferenceType || '').toLowerCase();
 
-  function parseAdminDate(val){
-    if(!val) return null;
-    const d = new Date(val);
-    if(!isNaN(d)) return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    return null;
-  }
-
   function findDateKey(dayName){
     const typed = keys.find(k => k.includes(typeNeedle) && k.includes(dayName) && k.includes('date'));
     if(typed) return typed;
     return keys.find(k => k.includes(dayName) && k.includes('date'));
   }
 
-  let satDate = parseAdminDate(adminMap[findDateKey('saturday')]);
-  let sunDate = parseAdminDate(adminMap[findDateKey('sunday')]);
+  let satDate = parseAdminDateToDateOnly(adminMap[findDateKey('saturday')]);
+  let sunDate = parseAdminDateToDateOnly(adminMap[findDateKey('sunday')]);
 
   if(!satDate || !sunDate){
     if(day === 0){
@@ -2069,16 +2066,24 @@ function showShare() {
     } catch {
       const field = node('textarea', '', url);
       field.readOnly = true;
+      field.setAttribute('aria-label', 'Program link');
       status.replaceChildren(field);
+      field.focus();
       field.select();
     }
   });
   action('QR code', () => {
     code.onerror = () =>
       (status.textContent = 'QR unavailable. Use Copy link instead.');
+    // This static app has no query or fragment routing. Keep these private
+    // when requesting an image from the external QR service.
+    const page = new URL(url);
+    page.search = '';
+    page.hash = '';
+    code.referrerPolicy = 'no-referrer';
     code.src =
       'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=' +
-      encodeURIComponent(url);
+      encodeURIComponent(page.href);
     code.hidden = false;
   });
   actions.append(status, code);

@@ -181,7 +181,7 @@ nav {
   position: absolute;
   inset: 3px 0;
   background: var(--paper);
-  border: 1px solid #a2b7a9;
+  border: 1px solid #76897d;
   border-radius: 11px;
   z-index: -1;
 }
@@ -630,6 +630,8 @@ html:has(#drawer[open]) #menu i {
   z-index: -2;
 }
 .caption {
+  position: relative;
+  min-width: 0;
   width: 100%;
   padding: 80px 10px 29px;
   text-shadow: 0 1px 6px #10282266;
@@ -637,24 +639,19 @@ html:has(#drawer[open]) #menu i {
 .caption:before {
   content: "";
   position: absolute;
-  inset: 0;
+  /* Anchor the fade to the caption so wrapped text stays on dark paint. */
+  inset: -36px 0 0;
   z-index: -1;
-  background: linear-gradient(
-    to top,
-    #102f29 0%,
-    #102e29f7 6%,
-    #102e29db 15%,
-    #122f299c 26%,
-    #122f2935 38%,
-    transparent 50%
-  );
+  background: linear-gradient(transparent, #102f29b8 116px, #102f29);
 }
 .meta {
   flex-wrap: wrap;
   row-gap: 2px;
 }
 .meta time {
-  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  text-wrap: balance;
 }
 .orn svg {
   filter: drop-shadow(0 1px 3px #18271c33);
@@ -686,7 +683,7 @@ footer svg {
   margin: 0 0 20px;
 }
 .filters button {
-  border: 1px solid #c9d6cc;
+  border: 1px solid #76897d;
   border-radius: 30px;
   min-height: 38px;
   font-size: 0.875rem;
@@ -974,14 +971,7 @@ html:has(dialog[open]) {
     padding: 0 14px clamp(26px, 7.5vh, 100px);
   }
   .caption:before {
-    background: linear-gradient(
-      to top,
-      #102f29 0%,
-      #102e29ee 12%,
-      #102e29a3 24%,
-      #122f292f 39%,
-      transparent 53%
-    );
+    top: -116px;
   }
   h1 {
     font-size: clamp(1.85rem, 7.4cqw, 4rem);
@@ -1023,8 +1013,14 @@ html:has(dialog[open]) {
   }
 }
 @media (min-width: 800px) and (max-height: 650px) {
-  .caption:before {
-    background: linear-gradient(transparent 30%, #102f2999 60%, #102f29);
+  .caption {
+    padding-bottom: 16px;
+  }
+  .caption .orn {
+    display: none;
+  }
+  .caption h1 {
+    font-size: min(1.85rem, 8cqw);
   }
   .hero img {
     object-position: center 35%;
@@ -1124,9 +1120,6 @@ main {
   }
   .meta {
     font-size: min(0.94rem, 4.52vw);
-  }
-  .meta time:first-child {
-    white-space: normal;
   }
   .caption {
     padding-inline: 6px;
@@ -1246,7 +1239,7 @@ main {
   color: var(--muted);
   border-radius: 12px;
   padding: 0 12px;
-  border: 1px solid #ccd7cf;
+  border: 1px solid #76897d;
   background: #fff;
 }
 .find svg {
@@ -1268,7 +1261,7 @@ main {
   outline: none;
 }
 .find input::placeholder {
-  color: #62766a;
+  color: #53665e;
 }
 .directory h3 {
   margin: 22px 0 0;
@@ -1339,7 +1332,7 @@ main {
 }
 .actions a:last-child {
   background: transparent;
-  border: 1px solid #cbd9d0;
+  border: 1px solid #76897d;
 }
 .actions a:hover,
 .actions a:active {
@@ -1400,10 +1393,7 @@ body[data-theme="lent"] .sectionBar {
   background: var(--soft);
 }
 body[data-theme="lent"] .caption:before {
-  background: linear-gradient(transparent 40%, #312541f5 95%);
-}
-.caption {
-  background: linear-gradient(transparent, #102f2950);
+  background: linear-gradient(transparent, #312541b8 116px, #312541);
 }
 .filters {
   display: flex;
