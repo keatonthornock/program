@@ -864,32 +864,29 @@ function formatLocalForInstant(date /* Date object */, locales){
 }
 
 function getConferenceWeekendDates(adminMap, conferenceType){
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const day = today.getDay();
   const keys = Object.keys(adminMap || {});
-  const typeNeedle = (conferenceType || '').toLowerCase();
-
-  function findDateKey(dayName){
-    const typed = keys.find(k => k.includes(typeNeedle) && k.includes(dayName) && k.includes('date'));
-    if(typed) return typed;
-    return keys.find(k => k.includes(dayName) && k.includes('date'));
+  function dateFor(day){
+    const candidates = keys.filter(key => key.includes(day) && key.includes('date'));
+    const typed = candidates.find(key => key.includes(conferenceType));
+    const generic = candidates.find(key => !/general|stake/.test(key));
+    return parseAdminDateToDateOnly(adminMap[typed]) ||
+      parseAdminDateToDateOnly(adminMap[generic]) ||
+      (day === 'sunday' ? parseAdminDateToDateOnly(adminMap['upcoming sunday']) : null);
   }
 
-  let satDate = parseAdminDateToDateOnly(adminMap[findDateKey('saturday')]);
-  let sunDate = parseAdminDateToDateOnly(adminMap[findDateKey('sunday')]);
-
-  if(!satDate || !sunDate){
-    if(day === 0){
-      satDate = satDate || new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-      sunDate = sunDate || new Date(today);
-    } else {
-      const daysUntilSat = (6 - day + 7) % 7;
-      const upcomingSat = new Date(today.getFullYear(), today.getMonth(), today.getDate() + daysUntilSat);
-      satDate = satDate || upcomingSat;
-      sunDate = sunDate || new Date(upcomingSat.getFullYear(), upcomingSat.getMonth(), upcomingSat.getDate() + 1);
-    }
+  // Advance calendar days, not elapsed hours, across daylight saving changes.
+  function shiftDate(date, days){
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
   }
+
+  let satDate = dateFor('saturday');
+  let sunDate = dateFor('sunday');
+  if(!satDate && !sunDate){
+    const today = new Date();
+    satDate = shiftDate(today, today.getDay() === 0 ? -1 : 6 - today.getDay());
+  }
+  if(!satDate) satDate = shiftDate(sunDate, -1);
+  if(!sunDate) sunDate = shiftDate(satDate, 1);
 
   return { satDate, sunDate };
 }
@@ -964,7 +961,12 @@ function renderGeneralConference(adminMap, admRows){
       const m = s.date.getMonth() + 1;
       const d = s.date.getDate();
       const instant = findUtcForTimeZoneLocal(y, m, d, s.hour, 0, 'America/Denver');
-      const userTimeString = new Intl.DateTimeFormat(userLocales, { hour:'numeric', minute:'2-digit', timeZoneName:'short' }).format(instant);
+      // Keep the date column in conference order and disambiguate overnight broadcasts.
+      const localDate = instant.toDateString() === s.date.toDateString()
+        ? {} : { weekday:'short', month:'short', day:'numeric' };
+      const userTimeString = new Intl.DateTimeFormat(userLocales, {
+        ...localDate, hour:'numeric', minute:'2-digit', timeZoneName:'short'
+      }).format(instant);
       const mountainTimeString = new Intl.DateTimeFormat('en-US', { hour:'numeric', minute:'2-digit', timeZone:'America/Denver', timeZoneName:'short' }).format(instant);
       tdTime.textContent = `${userTimeString} (${mountainTimeString})`;
     } else {
