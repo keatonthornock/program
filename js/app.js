@@ -865,13 +865,10 @@ function formatLocalForInstant(date /* Date object */, locales){
 
 function getConferenceWeekendDates(adminMap, conferenceType){
   const keys = Object.keys(adminMap || {});
-  function dateFor(day){
-    const candidates = keys.filter(key => key.includes(day) && key.includes('date'));
-    const typed = candidates.find(key => key.includes(conferenceType));
-    const generic = candidates.find(key => !/general|stake/.test(key));
-    return parseAdminDateToDateOnly(adminMap[typed]) ||
-      parseAdminDateToDateOnly(adminMap[generic]) ||
-      (day === 'sunday' ? parseAdminDateToDateOnly(adminMap['upcoming sunday']) : null);
+  function dateFor(day, specific){
+    const key = keys.find(key => key.includes(day) && key.includes('date') &&
+      (specific ? key.includes(conferenceType) : !/general|stake/.test(key)));
+    return parseAdminDateToDateOnly(adminMap[key]);
   }
 
   // Advance calendar days, not elapsed hours, across daylight saving changes.
@@ -879,8 +876,13 @@ function getConferenceWeekendDates(adminMap, conferenceType){
     return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
   }
 
-  let satDate = dateFor('saturday');
-  let sunDate = dateFor('sunday');
+  // Choose one source for the weekend. A generic date may be from another week.
+  let satDate = dateFor('saturday', true);
+  let sunDate = dateFor('sunday', true);
+  if(!satDate && !sunDate){
+    satDate = dateFor('saturday', false);
+    sunDate = dateFor('sunday', false) || parseAdminDateToDateOnly(adminMap['upcoming sunday']);
+  }
   if(!satDate && !sunDate){
     const today = new Date();
     satDate = shiftDate(today, today.getDay() === 0 ? -1 : 6 - today.getDay());
