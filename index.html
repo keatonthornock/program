@@ -1,181 +1,230 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <link rel="icon" href="favicon.ico">
-  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
-  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
-  
-  <meta charset="utf-8" />
-  <base href="./">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Sacrament Meeting — Ward Program</title>
+  <head>
+    <meta name="theme-color" content="#fffef9" />
 
-  <!-- Fonts -->
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500;600&family=Inter:wght@300;400;600&family=Merriweather:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="icon" href="favicon.ico" />
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
 
-  <link rel="stylesheet" href="css/styles.css">
-</head>
-<body>
-  <a id="strip-learn-more" class="strip-learn-more floating-learn-more" href="https://www.churchofjesuschrist.org/comeuntochrist" target="_blank" rel="noopener noreferrer">Learn More</a>
+    <meta charset="utf-8" />
+    <base href="./" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Sacrament Meeting — Ward Program</title>
 
-  <div class="mobile-scroll-strip" aria-hidden="true"></div>
-
-  <div class="menu-overlay" id="menu-overlay" hidden>
-    <aside class="side-menu" id="side-menu" aria-label="Navigation menu">
-      <div class="side-menu-header">
-        <div id="side-ward-logo" class="ward-text-logo ward-text-logo--side" aria-label="Ward logo"></div>
-        <button id="menu-close" class="menu-close" type="button" aria-label="Close menu">✕</button>
-      </div>
-      <nav class="side-menu-nav" aria-label="Section shortcuts">
-        <button class="side-menu-link" data-section="program" type="button">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
-          <span>Service Program</span>
-        </button>
-        <button class="side-menu-link" data-section="announcements-section" type="button">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l11-5v11l-11-5z"/><path d="M15 10l3-1.4v6.8L15 14"/><path d="M7 14v3a2 2 0 0 0 2 2h2"/></svg>
-          <span>Announcements</span>
-        </button>
-        <button class="side-menu-link" data-section="activities-section" type="button">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
-          <span>Activities &amp; Events</span>
-        </button>
-        <button class="side-menu-link" data-section="leaders-section" type="button">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-3.5 4.3-5 8-5s6.5 1.5 8 5"/></svg>
-          <span>Ward Leadership</span>
-        </button>
-        <a id="side-ward-homepage" class="side-menu-home-link" href="#" target="_blank" rel="noopener" hidden>Ward Homepage</a>
-        <button id="side-install-app" class="side-menu-install-btn" type="button">Install as App to Home-screen</button>
-        <p id="side-install-status" class="side-menu-install-status" aria-live="polite" hidden></p>
-      </nav>
-    </aside>
-    <button id="menu-scrim" class="menu-scrim" type="button" aria-label="Close menu"></button>
-  </div>
-
-  <div id="church-logo" class="ward-text-logo ward-text-logo--top" aria-label="Ward logo"></div>
-
-  <main id="app" class="app">
-    <!-- Top hero / header -->
-    <header class="hero">
-      <div class="hero-media">
-        <img class="hero-image" src="images/banner-picture.png" alt="Top banner image">
-      </div>
-      <button id="share-btn" class="share-btn" aria-haspopup="true" aria-expanded="false" title="Share this page">
-        <img src="icons/share.png" alt="Share" aria-hidden="true">
+    <link rel="manifest" href="site.webmanifest" />
+    <link rel="preload" href="images/banner-picture.png" as="image" />
+    <link rel="stylesheet" href="css/styles.css" />
+    <script defer src="js/app.js"></script>
+  </head>
+  <body>
+    <header class="mast">
+      <button
+        class="bars"
+        aria-label="Menu"
+        id="menu"
+        aria-controls="drawer"
+        aria-expanded="false"
+        aria-haspopup="dialog"
+      >
+        <i></i><i></i><i></i>
       </button>
-      <button id="menu-open" class="menu-open" type="button" aria-label="Open menu">☰</button>
-      <div class="hero-inner">
-        <div class="hero-text">
-          <h1 id="meeting-heading" class="meeting-heading">Sacrament Meeting</h1>
-          <div id="ward-details" class="ward-details">Ward details</div>
-          <div class="meeting-meta" aria-label="Meeting details">
-            <div id="meeting-date" class="meeting-date">Loading…</div>
-            <div id="meeting-time" class="meeting-time" aria-hidden="true"></div>
-          </div>
-          <div id="visitor-line" class="visitor-line" aria-hidden="false">
-            <span class="visitor-text">Visitor?</span>
-            <a id="come-link" class="btn-accent" href="https://www.churchofjesuschrist.org/comeuntochrist" target="_blank" rel="noopener noreferrer" style="margin-left:10px;">
-              Learn more here
-            </a>
-          </div>
-        </div>
-      </div>
-      
-      <div id="share-menu" class="share-menu" role="menu" aria-hidden="true" aria-qr="false">
-        <div id="share-email" class="share-action" role="menuitem">
-          <img src="icons/email.svg" alt="" aria-hidden="true" style="width:20px;height:20px">
-          <span>Email</span>
-        </div>
-      
-        <div id="share-link" class="share-action" role="menuitem">
-          <img src="icons/link.svg" alt="" aria-hidden="true" style="width:20px;height:20px">
-          <span>Link</span>
-        </div>
-
-        <div id="share-qr" class="share-action" role="menuitem">
-          <img src="icons/qrcode.svg" alt="" aria-hidden="true" style="width:20px;height:20px">
-          <span>QR Code</span>
-        </div>
-      
-        <div class="qr-preview" aria-hidden="true">
-          <img id="share-qr-img" src="" alt="QR code">
-        </div>
-      
-        <div id="share-status" class="muted-small" style="padding:6px 6px 0 6px; display:none;"></div>
-      </div>
+      <a class="brand" href="#top" aria-label="Return to program cover"
+        >Ward Program</a
+      >
+      <a
+        class="learn"
+        aria-label="Learn more about the Church"
+        href="https://www.churchofjesuschrist.org/comeuntochrist"
+        target="_blank"
+        rel="noopener"
+        >Learn More</a
+      >
     </header>
-
-    <div class="meta-box">
-      <div class="meta-line" id="presiding-line">
-        <strong>Presiding:</strong> <span id="presiding"></span>
-      </div>
-    
-      <div class="meta-line" id="conducting-line">
-        <strong>Conducting:</strong> <span id="conducting"></span>
-      </div>
-    </div>
-    
-    <div class="meta-extra">
-      <div class="meta-left" id="chorister-line">
-        <strong>Chorister:</strong> <span id="chorister"></span>
-      </div>
-    
-      <div class="meta-right" id="organist-line">
-        <strong>Organist:</strong> <span id="organist"></span>
-      </div>
-    </div>
-
-    <section id="program" class="card program">
-      <div id="program-content" class="program-content">
-        <div class="placeholder">
-          <p class="muted">No agenda items loaded yet. When Agenda is configured the program will appear here.</p>
+    <aside class="hero" aria-label="Sunday service">
+      <img
+        src="images/banner-picture.png"
+        alt="Jesus Christ walking down the aisle of a chapel"
+        fetchpriority="high"
+        width="943"
+        height="1200"
+      />
+      <div class="caption">
+        <div class="orn" data-icon="star"></div>
+        <h1 id="meeting-heading"></h1>
+        <div class="meta">
+          <time id="meeting-date"></time><i></i><time id="meeting-time"></time>
         </div>
       </div>
-    </section>
-
-    <section class="bottom-content-zone" aria-label="Program resources and contacts">
-      <section class="card collapsible" id="activities-section">
-        <button class="collapsible-toggle" data-target="activities-panel" aria-expanded="false" type="button">
-          <span>Activities &amp; Events</span>
-          <svg class="chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M9 6l6 6-6 6"/></svg>
+    </aside>
+    <main>
+      <div class="sectionBar">
+        <nav aria-label="Ward program">
+          <button data-view="program" aria-pressed="true">Program</button>
+          <button data-view="events" aria-pressed="false">Events</button>
+          <button data-view="ward" aria-pressed="false">Ward Info</button>
+        </nav>
+        <button
+          id="size"
+          aria-label="Text size"
+          title="Text size"
+          aria-haspopup="dialog"
+          aria-controls="pop"
+        >
+          <span class="typeMark" aria-hidden="true"><small>A</small>A</span>
+          <span class="typeLabel">Text size</span>
         </button>
-        <div id="activities-panel" class="collapsible-panel">
-          <div id="activities-list" class="list"></div>
-          <div class="muted small">No activities yet.</div>
-        </div>
+      </div>
+      <div id="info-note" role="alert" hidden></div>
+      <div id="load-failure-prompt" role="alert" hidden>
+        <p id="load-failure-message"></p>
+        <button id="load-failure-refresh">Refresh</button>
+      </div>
+      <section id="program">
+        <details id="team" hidden>
+          <summary>
+            <span data-icon="people"></span>Meeting participants
+          </summary>
+          <div id="roles"></div>
+        </details>
+        <div id="program-content" aria-live="polite">Loading program…</div>
       </section>
 
-      <section class="card collapsible" id="leaders-section">
-        <button class="collapsible-toggle" data-target="leaders-panel" aria-expanded="false" type="button">
-          <span>Ward Leadership</span>
-          <svg class="chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M9 6l6 6-6 6"/></svg>
-        </button>
-        <div id="leaders-panel" class="collapsible-panel">
-          <div id="leaders-list" class="list"></div>
-        </div>
+      <section id="events" hidden>
+        <h2>Activities &amp; Events</h2>
+        <div class="filters" role="group" aria-label="Filter by calendar"></div>
+        <div id="cards" aria-live="polite"></div>
       </section>
-    </section>
-    
-    <div id="info-note" class="notice" role="status" hidden></div>
-
-    <footer class="footer-brand-zone" aria-label="Ward footer">
-      <div class="footer-brand-inner">
-        <img src="icons/footer-logo.png" alt="Ward logo" id="footer-logo" />
-        <p id="footer-ward-site" class="footer-ward-site" hidden></p>
+      <section id="ward" hidden>
+        <h2>Ward information</h2>
+        <div id="appointment"></div>
+        <details id="announcements" open>
+          <summary><span data-icon="bell"></span>Announcements</summary>
+          <div></div>
+        </details>
+        <details id="leadership">
+          <summary><span data-icon="people"></span>Ward Leadership</summary>
+          <div class="directory">
+            <label class="find"
+              ><span data-icon="search"></span>
+              <input
+                id="findLeader"
+                type="search"
+                aria-label="Search by name or calling"
+                placeholder="Name or calling"
+                autocomplete="off"
+              />
+            </label>
+            <div id="contacts"></div>
+            <p role="status" id="noMatch" hidden>
+              No matches. Try another name or calling.
+            </p>
+          </div>
+        </details>
+        <a
+          class="outline"
+          href="https://www.churchofjesuschrist.org/comeuntochrist"
+          target="_blank"
+          rel="noopener"
+          >Learn more about the Church</a
+        >
+      </section>
+      <footer>
+        <button id="share"><span data-icon="share"></span>Share program</button>
+        <div id="footer-ward-site"></div>
+      </footer>
+    </main>
+    <dialog id="drawer" aria-labelledby="drawer-title">
+      <button class="bars" aria-label="Close menu" id="shut" autofocus>
+        <i></i><i></i><i></i>
+      </button>
+      <div class="sheet">
+        <div class="mast">
+          <div class="brand" id="drawer-title">Ward Program</div>
+        </div>
+        <div class="drawerLinks">
+          <div id="service"></div>
+          <button data-view="program" aria-current="page">
+            <span data-icon="page"></span>Service Program
+          </button>
+          <button data-view="announcements">
+            <span data-icon="bell"></span>Announcements
+          </button>
+          <button data-view="events">
+            <span data-icon="calendar"></span>Activities &amp; Events
+          </button>
+          <button data-view="leadership">
+            <span data-icon="people"></span>Ward Leadership
+          </button>
+          <hr />
+          <a id="side-ward-homepage" hidden target="_blank" rel="noopener"
+            ><span data-icon="home"></span>Ward Homepage</a
+          >
+          <button id="shareDrawer">
+            <span data-icon="share"></span>Share program
+          </button>
+        </div>
+        <div class="drawerBottom">
+          <svg class="hills" viewBox="0 0 360 112" aria-hidden="true">
+            <defs>
+              <linearGradient id="fade" x2="0" y2="1">
+                <stop stop-color="#cfdbca" />
+                <stop offset="1" stop-color="#f2f5eb" />
+              </linearGradient>
+              <path
+                id="fir"
+                d="M0 0 -3 9 -1 8 -5 16 -3 15 -7 23 -4 22 -9 31 -5 30 -11 40 -1 38 0 44 1 38 11 40 5 30 9 31 4 22 7 23 3 15 5 16 1 8 3 9Z"
+              />
+            </defs>
+            <circle cx="217" cy="44" r="24" fill="#f2e3c5" />
+            <path
+              fill="#e3e9dc"
+              d="M0 31 42 50 98 13 112 19 129 9 140 20 148 22 190 54 212 48 230 56 260 27 272 32 290 19 321 42 360 31V112H0Z"
+            />
+            <path
+              fill="#f9f9f3"
+              d="M49 46 98 13 112 19 129 9 140 20 148 22 172 41 144 27 147 34 130 18 110 41 116 26 97 21 77 34 84 26ZM247 40 260 27 272 32 290 19 314 37 288 26 275 38 261 32Z"
+            />
+            <path fill="url(#fade)" d="M0 19 Q65 63 168 77T360 35V112H0Z" />
+            <g fill="#b5c9b7">
+              <use href="#fir" transform="translate(0 16) scale(1.43)" />
+              <use href="#fir" transform="translate(15 30) scale(1.1)" />
+              <use href="#fir" transform="translate(28 24) scale(1.35)" />
+              <use href="#fir" transform="translate(45 40)" />
+              <use href="#fir" transform="translate(58 51) scale(.72)" />
+              <use href="#fir" transform="translate(75 55) scale(.68)" />
+              <path d="M0 55Q200 110 360 60V112H0Z" />
+            </g>
+            <g fill="#90ad9b">
+              <use href="#fir" transform="translate(356 21) scale(1.45)" />
+              <use href="#fir" transform="translate(339 28) scale(1.25)" />
+              <use href="#fir" transform="translate(325 22) scale(1.55)" />
+              <use href="#fir" transform="translate(306 43) scale(1)" />
+              <use href="#fir" transform="translate(291 52) scale(.87)" />
+              <use href="#fir" transform="translate(280 50) scale(.85)" />
+              <path d="M0 95Q160 105 360 62V112H0Z" />
+            </g>
+            <path fill="#e9f0e7" d="M0 80Q140 105 220 91T360 85V112H0Z" />
+          </svg>
+          <div class="installArea">
+            <button id="install">
+              <span data-icon="plus"></span>Add to Home Screen
+            </button>
+            <div id="side-install-status" role="status" hidden></div>
+          </div>
+        </div>
       </div>
-    </footer>
-    
-  </main>
-
-  <div id="load-failure-prompt" class="load-failure-prompt" hidden>
-    <div class="load-failure-prompt__backdrop"></div>
-    <div class="load-failure-prompt__dialog" role="alertdialog" aria-modal="true" aria-labelledby="load-failure-title" aria-describedby="load-failure-message">
-      <h2 id="load-failure-title">Could not load</h2>
-      <p id="load-failure-message">The page was unable to finish loading. Please refresh and try again.</p>
-      <button id="load-failure-refresh" class="load-failure-prompt__refresh-btn" type="button">Refresh</button>
-    </div>
-  </div>
-
-  <script src="js/app.js"></script>
-</body>
+    </dialog>
+    <dialog id="pop" aria-labelledby="pop-title">
+      <div class="popupHead">
+        <h2 id="pop-title" tabindex="-1" autofocus></h2>
+        <button aria-label="Close" id="close" data-icon="close"></button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+  </body>
 </html>

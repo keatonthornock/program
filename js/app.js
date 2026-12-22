@@ -8,7 +8,6 @@ async function loadConfig(){
     const r = await fetch(cfgPath);
     if(!r.ok) throw new Error(`Missing ${cfgPath}. Edit this file in your repository and add your Google Sheets settings.`);
     const cfg = await r.json();
-    console.log('[app] config', cfg);
     return cfg;
   } catch(e){
     showError('Cannot load config.json. ' + e.message);
@@ -167,12 +166,14 @@ function normalizeHymnCollection(extraInfo){
 }
 
 /* ---------- ensure external links have a scheme so the browser doesn't treat them as relative ---------- */
-function normalizeHref(href){
-  if(!href) return '';
-  href = href.toString().trim();
-  // Allow protocol-relative (//), mailto:, tel:, and already-schemed urls
-  if (/^(\/\/|[a-z][a-z0-9+.-]*:)/i.test(href)) return href;
-  return 'https://' + href;
+
+function normalizeHref(value){
+  const raw = (value || '').trim();
+  if(!raw || /[\x00-\x1f]/.test(raw)) return '';
+  try {
+    const url = new URL(/^[a-z][\w+.-]*:/i.test(raw) ? raw : 'https://' + raw.replace(/^\/\//,''));
+    return ['https:', 'http:', 'mailto:', 'tel:'].includes(url.protocol) ? url.href : '';
+  } catch { return ''; }
 }
 
 function getHymnUrl(title, hymnNumber, extraInfo, slugOverride){
@@ -187,17 +188,6 @@ function getHymnUrl(title, hymnNumber, extraInfo, slugOverride){
   if(typeof numericPart === 'number' && numericPart >= 1000){
     resolvedCollection = 'hymns_for_home_and_church';
   }
-  const resolveBranch = (branchName, payload = {}) => {
-    console.log('[hymn-links] resolver', {
-      hymnId,
-      numericPart,
-      extraInfoRaw: (extraInfo || '').toString(),
-      normalizedCollection: collection,
-      resolvedCollection,
-      branch: branchName,
-      ...payload
-    });
-  };
   const duplicateTitleExceptionUrlMap = {
     '173': 'https://www.churchofjesuschrist.org/media/music/songs/while-of-these-emblems-we-partake-saul?crumbs=hymns&lang=eng',
     '174': 'https://www.churchofjesuschrist.org/media/music/songs/while-of-these-emblems-we-partake-aeolian?crumbs=hymns&lang=eng',
@@ -214,25 +204,21 @@ function getHymnUrl(title, hymnNumber, extraInfo, slugOverride){
 
   if(/^(https?:)?\/\//i.test(rawOverride)){
     const fullUrl = normalizeHref(rawOverride);
-    resolveBranch('full_url_override', { fullUrl });
     return fullUrl;
   }
 
   if(rawOverride.startsWith('/')){
     const relativeUrl = `https://www.churchofjesuschrist.org${rawOverride}`;
-    resolveBranch('relative_url_override', { relativeUrl });
     return relativeUrl;
   }
 
   if(resolvedCollection === 'childrens_songbook'){
     if(safeSlug){
       const url = `https://www.churchofjesuschrist.org/study/manual/childrens-songbook/${safeSlug}?lang=eng`;
-      resolveBranch('childrens_songbook_slug', { url });
       return url;
     }
     if(idMatch){
       const url = `https://www.churchofjesuschrist.org/study/manual/childrens-songbook/${hymnId}?lang=eng`;
-      resolveBranch('childrens_songbook_number_fallback', { hymnId, url });
       return url;
     }
   }
@@ -240,40 +226,33 @@ function getHymnUrl(title, hymnNumber, extraInfo, slugOverride){
   if(resolvedCollection === 'hymns_for_home_and_church'){
     if(safeSlug){
       const url = `https://www.churchofjesuschrist.org/media/music/songs/${safeSlug}?crumbs=hymns-for-home-and-church&lang=eng`;
-      resolveBranch('hfhc_media_songs_slug', { url });
       return url;
     }
     if(typeof numericPart === 'number' && numericPart >= 1000){
       const url = `https://www.churchofjesuschrist.org/study/music/hymns-for-home-and-church?lang=eng#${numericPart}`;
-      resolveBranch('hfhc_number_fallback', { hymnId, url });
       return url;
     }
   }
 
   if(shouldTreatAsStandardHymns){
     if(exceptionUrl){
-      resolveBranch('standard_hymn_duplicate_exception', { hymnId, exceptionUrl, collection: resolvedCollection || 'hymns' });
       return exceptionUrl;
     }
     if(safeSlug){
       const url = `https://www.churchofjesuschrist.org/study/manual/hymns/${safeSlug}?lang=eng`;
-      resolveBranch('standard_hymn_slug', { url, collection: resolvedCollection || 'hymns' });
       return url;
     }
     if(typeof numericPart === 'number' && numericPart <= 341 && !hasLetterSuffix){
       const url = `https://www.churchofjesuschrist.org/study/manual/hymns/${numericPart}?lang=eng`;
-      resolveBranch('standard_hymn_number_fallback', { hymnId, url, collection: resolvedCollection || 'hymns' });
       return url;
     }
   }
 
   if(searchQuery){
     const searchUrl = `https://www.churchofjesuschrist.org/search?q=${encodeURIComponent(searchQuery)}`;
-    resolveBranch('search_fallback', { searchUrl });
     return searchUrl;
   }
 
-  resolveBranch('unable_to_generate', { title, hymnNumber });
   return null;
 }
 function parseHymnName(name){
@@ -288,7 +267,7 @@ function parseHymnName(name){
 
 // small html-escape helper for safe insertion of text
 function escapeHtml(s){
-  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
 // find executive secretary row from leadership rows array (rows = parseCSVtoRows result)
@@ -306,82 +285,10 @@ function findExecutiveSecretaryFromRows(rows){
     if(/executive secretary|exec(utive)? sec|ward executive/i.test(role)){
       const name = (r[1]||'').toString().trim();
       const contact = (r[2]||'').toString().trim();
-      return { name, contact };
+      if(contact) return { name, contact };
     }
   }
   return null;
-}
-
-function normalizeTel(contact){
-  if(!contact) return null;
-  const digits = contact.replace(/[^\d+]/g,'');
-  if((digits.match(/\d/g)||[]).length >= 7) return digits;
-  return null;
-}
-
-function updateAppointmentsInfoBox(exec){
-  const info = document.getElementById('info-note');
-  if(!info) return;
-  if(exec && (exec.name || exec.contact)){
-    const nameHtml = exec.name ? `<strong>${escapeHtml(exec.name)}</strong>` : '';
-    const tel = normalizeTel(exec.contact);
-    const phoneHtml = exec.contact ? (tel ? `<a href="tel:${tel}">${escapeHtml(exec.contact)}</a>` : `<span>${escapeHtml(exec.contact)}</span>`) : '';
-    info.hidden = false;
-    info.innerHTML = `Appointments with the Bishop can be scheduled with the Ward Executive Secretary: ${nameHtml} ${phoneHtml}`.trim();
-  } else {
-    // hide if no data
-    info.hidden = true;
-    info.innerHTML = '';
-  }
-}
-
-// small html-escape helper for safe insertion of text
-function escapeHtml(s){
-  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
-
-// find executive secretary row from leadership rows array (rows = parseCSVtoRows result)
-function findExecutiveSecretaryFromRows(rows){
-  if(!Array.isArray(rows)) return null;
-  let start = 0;
-  if(rows[0] && rows[0][0]){
-    const h = rows[0][0].toString().toLowerCase();
-    if(h.includes('role') || h.includes('key') || h.includes('name') || h.includes('contact')) start = 1;
-  }
-  for(let i = start; i < rows.length; i++){
-    const r = rows[i];
-    if(!r || !r[0]) continue;
-    const role = (r[0]||'').toString().trim().toLowerCase();
-    if(/executive secretary|exec(utive)? sec|ward executive/i.test(role)){
-      const name = (r[1]||'').toString().trim();
-      const contact = (r[2]||'').toString().trim();
-      return { name, contact };
-    }
-  }
-  return null;
-}
-
-function normalizeTel(contact){
-  if(!contact) return null;
-  const digits = contact.replace(/[^\d+]/g,'');
-  if((digits.match(/\d/g)||[]).length >= 7) return digits;
-  return null;
-}
-
-function updateAppointmentsInfoBox(exec){
-  const info = document.getElementById('info-note');
-  if(!info) return;
-  if(exec && (exec.name || exec.contact)){
-    const nameHtml = exec.name ? `<strong>${escapeHtml(exec.name)}</strong>` : '';
-    const tel = normalizeTel(exec.contact);
-    const phoneHtml = exec.contact ? (tel ? `<a href="tel:${tel}">${escapeHtml(exec.contact)}</a>` : `<span>${escapeHtml(exec.contact)}</span>`) : '';
-    info.hidden = false;
-    info.innerHTML = `Appointments with the Bishop can be scheduled with the Ward Executive Secretary: ${nameHtml} ${phoneHtml}`.trim();
-  } else {
-    // hide if no data
-    info.hidden = true;
-    info.innerHTML = '';
-  }
 }
 
 let loadFailurePromptInitialized = false;
@@ -392,6 +299,8 @@ function showLoadFailurePrompt(message){
   if(!prompt) return;
   if(messageEl && message) messageEl.textContent = message;
   prompt.hidden = false;
+  $('#program-content').replaceChildren();
+  $('#load-failure-refresh').focus();
 }
 
 function hideLoadFailurePrompt(){
@@ -492,7 +401,7 @@ function updateFooterWardWebsite(wardName, wardWebsiteRaw){
   const setupLinkText = 'Set up your own digital ward program';
   const footerLinks = [];
 
-  if(!website){
+  if(!normalizeHref(website)){
     footerSiteEl.hidden = false;
     footerLinks.push(
       `<a href="${githubHref}" target="_blank" rel="noopener">${setupLinkText}</a>`
@@ -516,62 +425,10 @@ function updateFooterWardWebsite(wardName, wardWebsiteRaw){
   if(sideSiteEl){
     sideSiteEl.hidden = false;
     sideSiteEl.href = href;
-    sideSiteEl.textContent = `${(wardName || 'Ward').toString().trim() || 'Ward'} Homepage`;
   }
 }
 
 
-function parseWardLogoName(wardName){
-  const normalized = (wardName || '').toString().replace(/\s+/g, ' ').trim();
-  if(!normalized) return { mainLine: '', subLine: '' };
-
-  const suffixPatterns = [
-    /\b(\d{1,2}(?:st|nd|rd|th)\s+ward)$/i,
-    /\b(YSA\s+Ward)$/i,
-    /\b(YSA\s+Branch)$/i,
-    /\b(Ward)$/i,
-    /\b(Branch)$/i
-  ];
-
-  for(const pattern of suffixPatterns){
-    const match = normalized.match(pattern);
-    if(!match) continue;
-
-    const subLine = match[1].replace(/\s+/g, ' ').trim();
-    const mainLine = normalized.slice(0, match.index).trim();
-    if(mainLine.length >= 2){
-      return { mainLine, subLine };
-    }
-  }
-
-  return { mainLine: normalized, subLine: '' };
-}
-
-function renderWardTextLogo(container, wardName){
-  if(!container) return;
-
-  const { mainLine, subLine } = parseWardLogoName(wardName);
-  const fallbackMain = mainLine || (wardName || '').toString().trim() || 'Ward Program';
-
-  container.innerHTML = '';
-
-  const mainEl = document.createElement('span');
-  mainEl.className = 'ward-text-logo__main';
-  mainEl.textContent = fallbackMain;
-  container.appendChild(mainEl);
-
-  if(subLine){
-    const subEl = document.createElement('span');
-    subEl.className = 'ward-text-logo__sub';
-    subEl.textContent = subLine;
-    container.appendChild(subEl);
-  }
-}
-
-function renderWardTextLogos(wardName){
-  renderWardTextLogo(document.getElementById('church-logo'), wardName);
-  renderWardTextLogo(document.getElementById('side-ward-logo'), wardName);
-}
 function shouldRenderAgendaItem(key, meetingType){
 
   const isTestimony = meetingType.includes('testimony');
@@ -615,239 +472,6 @@ function shouldInsertLineDivider(currentKey, previousKey){
   return isInvocation || isIntermediateHymn || isClosingHymn;
 }
 
-/* ---------- share button + menu (Email, QR Code, Link/native share) ---------- */
-function initShare(){
-  const shareBtn = document.getElementById('share-btn');
-  const menu = document.getElementById('share-menu');
-  const emailBtn = document.getElementById('share-email');
-  const qrBtn = document.getElementById('share-qr');
-  const linkBtn = document.getElementById('share-link');
-  const qrImg = document.getElementById('share-qr-img');
-  const status = document.getElementById('share-status');
-
-  if(!shareBtn || !menu) return;
-
-  const pageUrl = () => (location.href || window.location.toString());
-  const pageTitle = () => (document.title || '');
-
-  const hideMenu = () => {
-    menu.setAttribute('aria-hidden','true');
-    shareBtn.setAttribute('aria-expanded','false');
-    menu.setAttribute('aria-qr','false');
-    qrImg.src = '';
-    menu.style.display = 'none';
-    status.style.display = 'none';
-  };
-  const showMenu = () => {
-    menu.setAttribute('aria-hidden','false');
-    shareBtn.setAttribute('aria-expanded','true');
-    menu.setAttribute('aria-qr','false');
-    menu.style.display = 'flex';
-  };
-
-  shareBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const hidden = menu.getAttribute('aria-hidden') === 'true';
-    if(hidden) showMenu(); else hideMenu();
-  });
-
-  // EMAIL handler (first item)
-  emailBtn.addEventListener('click', (e) => {
-    const url = pageUrl();
-    const subject = pageTitle() || 'Link';
-    const body = `${pageTitle()}\n\n${url}`;
-    // Use mailto to populate subject & body
-    window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-    // keep menu open briefly so mobile clients have time to honor the navigation
-    setTimeout(hideMenu, 500);
-  });
-
-  // QR CODE handler (second item)
-  qrBtn.addEventListener('click', (e) => {
-    const url = pageUrl();
-    const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(url)}`;
-    qrImg.src = qrSrc;
-    menu.setAttribute('aria-qr', 'true');
-    status.textContent = 'Scan this code to open the page';
-    status.style.display = 'block';
-  });
-
-  // LINK handler (native share if available)
-  linkBtn.addEventListener('click', async (e) => {
-    const url = pageUrl();
-    const title = pageTitle();
-    // Try native share first (mobile)
-    if(navigator.share){
-      try{
-        await navigator.share({ title: title, url: url });
-        hideMenu();
-        return;
-      }catch(err){
-        // user cancelled or failed — fall through to fallback
-      }
-    }
-
-    // Fallback: copy to clipboard and show "Copied" status (desktop fallback)
-    try {
-      if(navigator.clipboard && navigator.clipboard.writeText){
-        await navigator.clipboard.writeText(url);
-        status.textContent = 'Link copied to clipboard';
-        status.style.display = 'block';
-        setTimeout(()=> status.style.display = 'none', 2000);
-      } else {
-        const ta = document.createElement('textarea');
-        ta.value = url;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        ta.remove();
-        status.textContent = 'Link copied to clipboard';
-        status.style.display = 'block';
-        setTimeout(()=> status.style.display = 'none', 2000);
-      }
-    } catch(err) {
-      status.textContent = 'Unable to share link';
-      status.style.display = 'block';
-      setTimeout(()=> status.style.display = 'none', 2000);
-    }
-  });
-
-  // click outside closes
-  document.addEventListener('click', (ev) => {
-    if(!menu || !shareBtn) return;
-    const target = ev.target;
-    if(target === shareBtn || shareBtn.contains(target) || menu.contains(target)) return;
-    hideMenu();
-  });
-
-  // close on escape
-  document.addEventListener('keydown', (ev) => {
-    if(ev.key === 'Escape' || ev.key === 'Esc'){
-      hideMenu();
-    }
-  });
-
-  // hide when focus leaves the menu entirely
-  menu.addEventListener('focusout', () => {
-    setTimeout(() => {
-      if(!menu.contains(document.activeElement)) hideMenu();
-    }, 0);
-  });
-}
-
-/* ---------- icon/image helpers ---------- */
-function getAgendaIcon(type){
-  if(type === "hymn") return `<img src="./icons/hymn.png" class="agenda-icon agenda-icon--image" alt="" aria-hidden="true">`;
-  if(type === "speaker") return `<img src="./icons/speaker.png" class="agenda-icon agenda-icon--image" alt="" aria-hidden="true">`;
-  if(type === "testimony") return `<img src="./icons/testimony.png" class="agenda-icon agenda-icon--image" alt="" aria-hidden="true">`;
-  if(type === "special") return `<img src="./icons/special.png" class="agenda-icon agenda-icon--image" alt="" aria-hidden="true">`;
-  if(type === "prayer") return `<img src="./icons/prayer.png" class="agenda-icon agenda-icon--image" alt="" aria-hidden="true">`;
-  if(type === "music") return `<img src="./icons/musicnumber.png" class="agenda-icon agenda-icon--image" alt="" aria-hidden="true">`;
-  return "";
-}
-
-/* ---------- rendering helpers ---------- */
-function createElemFromHTML(html){
-  const div = document.createElement('div');
-  div.innerHTML = html.trim();
-  return div.firstChild;
-}
-
-function createAgendaText(typeLabel, value){
-  return `
-    <div class="agenda-textline">
-      <span class="agenda-label">${typeLabel}</span>
-      <span class="agenda-separator">—</span>
-      <span class="agenda-value">${value || ''}</span>
-    </div>
-  `;
-  }
-
-function formatHymnDetails(title, hymnNumber, extraInfo){
-  const parts = [];
-  if(hymnNumber) parts.push(`<span>#${escapeHtml(hymnNumber)}</span>`);
-  if(title) parts.push(`<span>${escapeHtml(title)}</span>`);
-
-  if(extraInfo){
-    const sourceText = extraInfo.toString().trim();
-    const isMutedSource = /^(hymns|hymns for home and church|childrens songbook)$/i.test(sourceText);
-    if(isMutedSource){
-      parts.push(`<span class="hymn-source">${escapeHtml(sourceText)}</span>`);
-    } else {
-      parts.push(`<span>${escapeHtml(sourceText)}</span>`);
-    }
-  }
-
-  return parts.length ? parts.join(' <span class="agenda-separator">·</span> ') : '';
-}
-
-function createHymnCard(title, hymnNumber, label='Opening Hymn', url=null, extraInfo=''){
-  const el = document.createElement(url ? 'button' : 'div');
-  el.className = `agenda-item hymn-card${url ? ' hymn-button' : ''}`;
-  if(url){
-    el.type = 'button';
-    el.setAttribute('aria-label', `${label}: ${hymnNumber ? `hymn ${hymnNumber}` : ''}${title ? ` ${title}` : ''}`.trim());
-    el.addEventListener('click', () => window.open(url, '_blank', 'noopener'));
-  }
-
-  const details = formatHymnDetails(title, hymnNumber, extraInfo);
-
-  el.innerHTML = `
-    <div class="icon">${getAgendaIcon("hymn")}</div>
-    <div class="content hymn-content">
-      ${createAgendaText(label, details)}
-    </div>
-    <div class="right">${url ? `<svg class="hymn-arrow" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>` : ''}</div>
-  `;
-  return el;
-}
-
-function createRow(typeLabel, name, extra, iconType = 'default'){
-  const el = document.createElement('div');
-  el.className = 'agenda-item';
-  const value = [name || '', extra || ''].filter(Boolean).join(' · ');
-  el.innerHTML = `
-    <div class="icon">${getAgendaIcon(iconType)}</div>
-    <div class="content">
-      ${createAgendaText(typeLabel, value)}
-    </div>
-    <div class="right"></div>
-  `;
-  return el;
-}
-
-function createSingleLineRow(text, iconType = 'default'){
-  const el = document.createElement('div');
-  el.className = 'agenda-item';
-  el.innerHTML = `
-    <div class="icon">${getAgendaIcon(iconType)}</div>
-    <div class="content">
-      <div class="agenda-textline"><span class="agenda-label">${text || ''}</span></div>
-    </div>
-    <div class="right"></div>
-  `;
-  return el;
-}
-
-function createDivider(label){
-  const el = document.createElement('div');
-  const isSacramentDivider = /administration of the sacrament/i.test(label || '');
-  const sacramentDividerClasses = isSacramentDivider
-    ? ' agenda-divider--sacrament agenda-divider--administration'
-    : '';
-  el.className = `agenda-divider${sacramentDividerClasses}`;
-  el.innerHTML = `<div class="divider-text">${label}</div>`;
-  return el;
-}
-
-function createLineDivider(){
-  const el = document.createElement('div');
-  el.className = 'agenda-divider agenda-divider--line';
-  el.innerHTML = '<div class="divider-text" aria-hidden="true"></div>';
-  return el;
-}
-
-/* ---------- Announcements parsing + rendering ---------- */
 function parseAnnouncements(admRows){
   // returns [{text: '...', url: '...'}, ...] or [] if none
   if(!Array.isArray(admRows)) return [];
@@ -872,158 +496,6 @@ function parseAnnouncements(admRows){
   return [];
 }
 
-function renderAnnouncements(admRows){
-  // parse
-  const announcements = parseAnnouncements(admRows);
-  if(!announcements || announcements.length === 0) {
-    // if none, remove any existing announcements section to keep UI tidy
-    const old = document.getElementById('announcements-section');
-    if(old && old.parentNode) old.parentNode.removeChild(old);
-    return;
-  }
-
-  // remove existing to avoid duplicates
-  const existing = document.getElementById('announcements-section');
-  if(existing) existing.remove();
-
-  // build section (match structure used by Activities / Ward Leadership)
-  const section = document.createElement('section');
-  section.className = 'card collapsible';
-  section.id = 'announcements-section';
-
-  // toggle button (match markup/style of other toggles)
-  const toggle = document.createElement('button');
-  toggle.className = 'collapsible-toggle';
-  toggle.setAttribute('data-target','announcements-panel');
-  toggle.setAttribute('aria-expanded','false');
-  toggle.type = 'button';
-  toggle.innerHTML = `
-    <span>Announcements</span>
-    <svg class="chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden>
-      <path d="M9 6l6 6-6 6"/>
-    </svg>
-  `;
-  section.appendChild(toggle);
-
-  // panel
-  const panel = document.createElement('div');
-  panel.className = 'collapsible-panel';
-  panel.id = 'announcements-panel';
-  panel.style.display = 'none'; // keep closed by default (global wiring will toggle)
-
-  // populate announcements inside the panel
-  announcements.forEach((a, idx) => {
-    const item = document.createElement('div');
-    item.className = 'announcement-item';
-    item.style.padding = '8px 0';
-    item.style.display = 'flex';
-    item.style.flexDirection = 'column';
-    item.style.gap = '8px';
-
-    const p = document.createElement('p');
-    p.className = 'muted';
-    p.style.margin = '0';
-    p.style.color = '#374151';
-    p.style.fontSize = '14px';
-    p.textContent = a.text;
-    item.appendChild(p);
-
-    if (a.url) {
-      const normalized = normalizeHref(a.url);
-    
-      const aWrap = document.createElement('div');
-      aWrap.style.marginTop = '6px';
-    
-      const btn = document.createElement('a');
-      btn.className = 'announcement-link';
-      btn.href = normalized;
-      btn.target = '_blank';
-      btn.rel = 'noopener noreferrer';
-      btn.title = normalized;
-    
-      btn.style.display = 'inline-flex';
-      btn.style.alignItems = 'center';
-      btn.style.gap = '8px';
-      btn.style.padding = '8px 12px';
-      btn.style.borderRadius = '8px';
-      btn.style.background = 'var(--accent-2)';
-      btn.style.color = 'var(--accent)';
-      btn.style.fontWeight = '700';
-      btn.style.textDecoration = 'none';
-    
-      // favicon
-      const fav = document.createElement('img');
-      try {
-        const u = new URL(normalized);
-        fav.src = `https://www.google.com/s2/favicons?sz=64&domain=${u.origin}`;
-      } catch (e) {
-        fav.src = './icons/link.svg';
-      }
-      fav.alt = '';
-      fav.style.width = '18px';
-      fav.style.height = '18px';
-      fav.style.borderRadius = '4px';
-      fav.style.background = '#fff';
-      fav.style.padding = '2px';
-      fav.style.flex = '0 0 auto';
-      btn.appendChild(fav);
-    
-      // shortened display text
-      const text = document.createElement('span');
-      text.textContent = getDisplayUrl(normalized);
-      text.style.whiteSpace = 'nowrap';
-      text.style.overflow = 'hidden';
-      text.style.textOverflow = 'ellipsis';
-      text.style.maxWidth = 'calc(100% - 64px)';
-      btn.appendChild(text);
-    
-      // arrow glyph
-      const arrow = document.createElement('svg');
-      arrow.className = 'hymn-arrow';
-      arrow.setAttribute('viewBox', '0 0 24 24');
-      arrow.innerHTML = '<path d="M9 6l6 6-6 6"/>';
-      arrow.style.width = '18px';
-      arrow.style.height = '18px';
-      arrow.style.flex = '0 0 auto';
-      btn.appendChild(arrow);
-    
-      aWrap.appendChild(btn);
-      item.appendChild(aWrap);
-    }
-
-    panel.appendChild(item);
-
-    if(idx < announcements.length - 1){
-      const div = document.createElement('div');
-      div.style.height = '1px';
-      div.style.background = '#e5e7eb';
-      div.style.margin = '8px 0';
-      panel.appendChild(div);
-    }
-  });
-
-  section.appendChild(panel);
-
-  // Insert BEFORE the activities section (top of the three)
-  const activities = document.getElementById('activities-section');
-  if(activities && activities.parentNode){
-    activities.parentNode.insertBefore(section, activities);
-  } else {
-    // fallback: append after program card
-    const program = document.getElementById('program');
-    if(program && program.parentNode){
-      program.parentNode.insertBefore(section, program.nextSibling);
-    } else {
-      document.querySelector('.app').appendChild(section);
-    }
-  }
-
-  // IMPORTANT:
-  // Do NOT attach a local click handler here for the toggle — the global wiring in run()
-  // (document.querySelectorAll('.collapsible-toggle')...) will attach the handler.
-}
-
-/* ---------- Activities & Events (Calendar sheet) ---------- */
 function asTruthy(value){
   const v = (value || '').toString().trim().toLowerCase();
   return v === 'true' || v === 'yes' || v === 'y' || v === '1';
@@ -1063,11 +535,12 @@ function parseCalendarEvents(rows){
       allDay: findIndex('all day'),
       location: findIndex('location'),
       description: findIndex('description'),
+      url: findIndex('url','event url','link'),
       lastSynced: findIndex('last synced')
     };
 
     Object.keys(mapped).forEach((key) => {
-      if(mapped[key] !== -1) index[key] = mapped[key];
+      index[key] = mapped[key];
     });
   }
 
@@ -1080,6 +553,7 @@ function parseCalendarEvents(rows){
     const eventCalendarType = (index.calendarType >= 0 ? (r[index.calendarType] || '') : '').toString().trim();
 
     const ev = {
+      url: normalizeHref(r[index.url]),
       eventId: (r[index.eventId] || '').toString().trim(),
       calendarType: eventCalendarType,
       title: (r[index.title] || '').toString().trim(),
@@ -1098,8 +572,8 @@ function parseCalendarEvents(rows){
 }
 
 function formatEventDateRange(startRaw, endRaw, isAllDay){
-  const start = startRaw ? new Date(startRaw) : null;
-  const end = endRaw ? new Date(endRaw) : null;
+  const start = startRaw ? calendarDate(startRaw) : null;
+  const end = endRaw ? calendarDate(endRaw) : null;
   const startValid = start && !Number.isNaN(start.getTime());
   const endValid = end && !Number.isNaN(end.getTime());
 
@@ -1116,6 +590,7 @@ function formatEventDateRange(startRaw, endRaw, isAllDay){
   const sameDay = startValid && endValid && start.toDateString() === end.toDateString();
 
   if(isAllDay){
+    if(!startValid) return endDate + " (All day)";
     if(sameDay || !endValid) return `${startDate} (All day)`;
     return `${startDate} - ${endDate} (All day)`;
   }
@@ -1129,19 +604,6 @@ function formatEventDateRange(startRaw, endRaw, isAllDay){
   const startText = startValid ? `${startDate}${startTime ? ` · ${startTime}` : ''}` : '';
   const endText = endValid ? `${endDate}${endTime ? ` · ${endTime}` : ''}` : '';
   return [startText, endText].filter(Boolean).join(' - ');
-}
-
-function extractUrls(text){
-  const src = (text || '').toString();
-  const urlRe = /((?:https?:\/\/|www\.)[^\s]+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?)/gi;
-  const urls = [];
-  const without = src.replace(urlRe, (m) => {
-    const clean = m.replace(/[),.;!?]+$/, '');
-    if(clean.includes('@')) return m;
-    urls.push(clean);
-    return '';
-  }).replace(/\s{2,}/g, ' ').trim();
-  return { text: without, urls };
 }
 
 function createDescriptionWithInlineLinks(rawText, options = {}){
@@ -1215,181 +677,6 @@ function createDescriptionWithInlineLinks(rawText, options = {}){
   return out;
 }
 
-function createActivityCard(ev){
-  const card = document.createElement('article');
-  card.className = 'activity-card';
-
-  const parsedDescription = extractUrls(ev.description || '');
-  const descriptionText = parsedDescription.text;
-  const descriptionHtml = createDescriptionWithInlineLinks(ev.description || '', { buttonLinks: true });
-  const previewHtml = createDescriptionWithInlineLinks(ev.description || '', { buttonLinks: false, maxChars: 140 });
-  const preview = descriptionText.length > 140 ? `${descriptionText.slice(0, 140).trim()}…` : descriptionText;
-  const schedule = formatEventDateRange(ev.start, ev.end, ev.allDay);
-  const mapHref = ev.location ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev.location)}` : '';
-  const hasMore = (descriptionText && descriptionText.length > preview.length) || parsedDescription.urls.length > 0;
-
-  card.setAttribute('aria-expanded', 'false');
-  if(hasMore){
-    card.setAttribute('role', 'button');
-    card.setAttribute('tabindex', '0');
-  }
-
-  card.innerHTML = `
-    <div class="activity-card-header">
-      <div class="activity-card-title-row">
-        <div class="activity-card-title">${escapeHtml(ev.title || 'Untitled event')}</div>
-      </div>
-      ${hasMore ? `<span class="activity-arrow-wrap" aria-hidden="true"><svg class="activity-arrow" viewBox="0 0 24 24" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></span>` : ''}
-    </div>
-    <div class="activity-card-body">
-      <div class="activity-meta-line activity-card-time">
-        <span class="activity-time-main"><img src="./icons/calendar.png" class="activity-meta-icon" alt="" aria-hidden="true"><span>${escapeHtml(schedule)}</span></span>
-        ${ev.calendarType ? `<span class="activity-calendar-pill">${escapeHtml(ev.calendarType)}</span>` : ''}
-      </div>
-      ${ev.location ? `<a class="activity-meta-line activity-location-link" href="${mapHref}" target="_blank" rel="noopener"><img src="./icons/map.png" class="activity-meta-icon" alt="" aria-hidden="true"><span>${escapeHtml(ev.location)}</span></a>` : ''}
-      ${preview ? `<div class="activity-card-preview">${previewHtml}</div>` : ''}
-      <div class="activity-card-details" hidden>
-        ${descriptionHtml ? `<p class="activity-detail-line">${descriptionHtml}</p>` : ''}
-      </div>
-      ${hasMore ? `<button class="activity-see-more" type="button">See more</button>` : ''}
-    </div>
-  `;
-
-  const seeMore = card.querySelector('.activity-see-more');
-  const details = card.querySelector('.activity-card-details');
-  const header = card.querySelector('.activity-card-header');
-
-  const setExpanded = (expanded) => {
-    card.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    if(details) details.hidden = !expanded;
-    if(seeMore) seeMore.textContent = expanded ? 'See less' : 'See more';
-  };
-
-  const onToggle = () => {
-    if(!details) return;
-    const expanded = card.getAttribute('aria-expanded') === 'true';
-    setExpanded(!expanded);
-  };
-
-  if(hasMore && header){
-    header.addEventListener('click', (e) => {
-      if(e.target.closest('a') || e.target.closest('.activity-see-more')) return;
-      onToggle();
-    });
-
-    card.addEventListener('keydown', (e) => {
-      if(e.key === 'Enter' || e.key === ' '){
-        e.preventDefault();
-        onToggle();
-      }
-    });
-  }
-
-  if(seeMore){
-    seeMore.addEventListener('click', (e) => {
-      e.stopPropagation();
-      onToggle();
-    });
-  }
-
-  return card;
-}
-
-function renderActivities(calendarRows){
-  const list = document.getElementById('activities-list');
-  const panel = document.getElementById('activities-panel');
-  if(!list || !panel) return;
-
-  list.innerHTML = '';
-  panel.querySelectorAll('.activities-filter-wrap').forEach(el => el.remove());
-  panel.querySelectorAll('.activities-placeholder, .muted.small').forEach(el => el.remove());
-
-  const events = parseCalendarEvents(calendarRows);
-  if(events.length){
-    const calendarTypes = [...new Set(events.map(ev => (ev.calendarType || '').trim()).filter(Boolean))];
-    const activeFilters = new Set();
-    let showAll = true;
-
-    const renderEventList = () => {
-      list.innerHTML = '';
-      const visibleEvents = showAll
-        ? events
-        : events.filter(ev => activeFilters.has((ev.calendarType || '').trim()));
-
-      visibleEvents.forEach(ev => list.appendChild(createActivityCard(ev)));
-
-      if(!visibleEvents.length){
-        const empty = document.createElement('div');
-        empty.className = 'small activities-placeholder';
-        empty.textContent = 'No events found for selected calendar type.';
-        list.appendChild(empty);
-      }
-    };
-
-    if(calendarTypes.length){
-      const filterWrap = document.createElement('div');
-      filterWrap.className = 'activities-filter-wrap';
-
-      const renderFilterButtons = () => {
-        filterWrap.innerHTML = '';
-
-        const allBtn = document.createElement('button');
-        allBtn.type = 'button';
-        allBtn.className = `activities-filter-pill${showAll ? ' is-active' : ''}`;
-        allBtn.textContent = 'All';
-        allBtn.addEventListener('click', () => {
-          showAll = true;
-          activeFilters.clear();
-          renderFilterButtons();
-          renderEventList();
-        });
-        filterWrap.appendChild(allBtn);
-
-        calendarTypes.forEach((type) => {
-          const isActive = activeFilters.has(type);
-          const typeBtn = document.createElement('button');
-          typeBtn.type = 'button';
-          typeBtn.className = `activities-filter-pill${isActive ? ' is-active' : ''}`;
-          typeBtn.textContent = type;
-          typeBtn.addEventListener('click', () => {
-            if(activeFilters.has(type)) activeFilters.delete(type);
-            else activeFilters.add(type);
-
-            if(activeFilters.size === 0){
-              showAll = true;
-            } else {
-              showAll = false;
-            }
-
-            renderFilterButtons();
-            renderEventList();
-          });
-          filterWrap.appendChild(typeBtn);
-        });
-      };
-
-      renderFilterButtons();
-      panel.insertBefore(filterWrap, list);
-    }
-
-    renderEventList();
-    return;
-  }
-
-  const wardHomepageEl = document.getElementById('side-ward-homepage');
-  const homepageHref = wardHomepageEl && !wardHomepageEl.hidden ? wardHomepageEl.getAttribute('href') : '';
-
-  const placeholder = document.createElement('div');
-  placeholder.className = 'small activities-placeholder';
-  if(homepageHref){
-    placeholder.innerHTML = `<a class="activities-home-link" href="${escapeHtml(homepageHref)}" target="_blank" rel="noopener">See ward homepage for calendar events</a>`;
-  } else {
-    placeholder.textContent = 'See ward homepage for calendar events';
-  }
-  panel.appendChild(placeholder);
-}
-
-/* ---------- Conference event parsing + rendering ---------- */
 function parseConferenceEvents(admRows){
   if(!Array.isArray(admRows)) return [];
   const headerNames = ['event','location','date','time','address'];
@@ -1426,7 +713,7 @@ function createEventCard(ev){
   const locationInfo = [
     ev.location,
     ev.date || ev.time ? `${ev.date ? ev.date : ''}${ev.date && ev.time ? ' · ' : ''}${ev.time ? ev.time : ''}` : ''
-  ].filter(Boolean).join(' <span class="agenda-separator">·</span> ');
+  ].filter(Boolean).map(escapeHtml).join(' <span class="agenda-separator">·</span> ');
 
   el.innerHTML = `
     <div class="gc-card-left">
@@ -1434,9 +721,9 @@ function createEventCard(ev){
         <img src="./icons/map.png" class="event-icon" alt="" aria-hidden="true">
       </div>
       <div class="gc-card-text">
-        <div class="event-title">${ev.event || ''}</div>
+        <div class="event-title">${escapeHtml(ev.event)}</div>
         ${locationInfo ? `<div class="agenda-textline conference-subtext">${locationInfo}</div>` : ''}
-        ${ev.address ? `<div class="conference-subtext"><a href="${mapHref}" target="_blank" rel="noopener">${ev.address}</a></div>` : ''}
+        ${ev.address ? `<div class="conference-subtext"><a href="${mapHref}" target="_blank" rel="noopener">${escapeHtml(ev.address)}</a></div>` : ''}
       </div>
     </div>
     <div class="event-right">
@@ -1456,67 +743,6 @@ function createEventCard(ev){
 }
 
 /* ---------- Leadership rendering ---------- */
-function renderLeadership(rows){
-  const container = document.getElementById('leaders-list');
-  if(!container) return;
-  container.innerHTML = '';
-
-  let start = 0;
-  if(rows[0] && rows[0][0]){
-    const h = rows[0][0].toString().toLowerCase();
-    if(h.includes('key') || h.includes('role') || h.includes('name') || h.includes('contact')) start = 1;
-  }
-
-  const table = document.createElement('table');
-  table.className = 'leadership-table';
-  const thead = document.createElement('thead');
-  thead.innerHTML = `
-    <tr>
-      <th scope="col">Calling</th>
-      <th scope="col">Name</th>
-      <th scope="col">Contact</th>
-    </tr>
-  `;
-  table.appendChild(thead);
-  const tbody = document.createElement('tbody');
-
-  for(let i = start; i < rows.length; i++){
-    const r = rows[i];
-    if(!r) continue;
-    const hasAny = (r[0]||'').toString().trim() || (r[1]||'').toString().trim() || (r[2]||'').toString().trim();
-    if(!hasAny) continue;
-    const role = (r[0]||'').toString().trim();
-    const name = (r[1]||'').toString().trim();
-    const contact = (r[2]||'').toString().trim();
-    const tr = document.createElement('tr');
-    const tdRole = document.createElement('td'); tdRole.className='lead-col-role'; tdRole.textContent = role || ''; tr.appendChild(tdRole);
-    const tdName = document.createElement('td'); tdName.className='lead-col-name'; tdName.textContent = name || ''; tr.appendChild(tdName);
-    const tdContact = document.createElement('td'); tdContact.className='lead-col-contact'; tdContact.innerHTML = contact ? formatContactLink(contact) : ''; tr.appendChild(tdContact);
-    tbody.appendChild(tr);
-  }
-
-  table.appendChild(tbody);
-  container.appendChild(table);
-}
-
-function formatContactLink(contact){
-  if(!contact) return '';
-  const digits = contact.replace(/[^\d+]/g,'');
-  const digitCount = (digits.match(/\d/g)||[]).length;
-  if(digitCount >= 7){
-    const tel = contact.replace(/[^\d+]/g,'');
-    return `<a href="tel:${tel}" class="muted small">${contact}</a>`;
-  }
-  if(contact.includes('@')){
-    return `<a href="mailto:${contact}" class="muted small">${contact}</a>`;
-  }
-  return `<span class="muted small">${contact}</span>`;
-}
-
-/* ---------- Header rendering + conference logic ---------- */
-/* ---------- Header rendering + conference logic (replace previous renderHeaderFromAdmin) ---------- */
-
-
 function parseAdminDateToDateOnly(value){
   // Parse a sheet date into a local date-only object (midnight local) to avoid timezone drift.
   if(value instanceof Date && !isNaN(value)){
@@ -1869,39 +1095,22 @@ function renderHeaderFromAdmin(map, admRows){
   const meetingType = meetingTypeRaw.trim();
   const chorister = map['chorister'] || '';
   const organist = map['organist'] || '';
-  const wardDetails = [ward, stake].filter(Boolean).join(' · ');
   const wardWebsite = map['ward website (optional)'] || '';
 
   const headingMeetingType = normalizeItemKey(meetingTypeRaw) === 'special meeting'
     ? 'Sacrament Meeting'
     : (meetingType || 'Sacrament Meeting');
   $('#meeting-heading').textContent = headingMeetingType;
-  $('#meeting-date').textContent = dateRaw ? new Date(dateRaw).toLocaleDateString(undefined, { weekday:'long', month:'long', day:'numeric', year:'numeric' }) : '';
+  $('#meeting-date').textContent = dateRaw ? parseAdminDateToDateOnly(dateRaw)?.toLocaleDateString(undefined, { weekday:'long', month:'long', day:'numeric', year:'numeric' }) || dateRaw : '';
 
-  const wardDetailsEl = document.getElementById('ward-details');
-  if (wardDetailsEl) {
-    wardDetailsEl.textContent = wardDetails;
-    wardDetailsEl.style.display = wardDetails ? '' : 'none';
+
+  document.title = [headingMeetingType, ward, title].filter(Boolean).join(' — ');
+  for(const brand of document.querySelectorAll('.brand')){
+    brand.replaceChildren(ward || title, node('small', '', stake));
   }
-
   updateFooterWardWebsite(ward, wardWebsite);
-  renderWardTextLogos(ward);
-
-  // --- new: Meeting Time line (from Admin "Meeting Time" key) ---
-  const meetingTime = (map['meeting time'] || '').toString().trim();
-  let meetingTimeEl = document.getElementById('meeting-time');
-  if (!meetingTimeEl) {
-    meetingTimeEl = document.createElement('div');
-    meetingTimeEl.id = 'meeting-time';
-    meetingTimeEl.className = 'meeting-time';
-    // Insert before the visitor-line (if present) so it appears above the visitor CTA
-    const heroText = document.querySelector('.hero-text');
-    const visitorLine = document.getElementById('visitor-line');
-    if (heroText) {
-      if (visitorLine) heroText.insertBefore(meetingTimeEl, visitorLine);
-      else heroText.appendChild(meetingTimeEl);
-    }
-  }
+  const meetingTime = map['meeting time'] || '';
+  const meetingTimeEl = $('#meeting-time');
   const mtLower = meetingType.toLowerCase();
   const isStakeConference = mtLower.includes('stake conference') || mtLower.includes('stake meeting') || mtLower === 'stake conference' || mtLower === 'stake';
   const isGeneralConference = mtLower.includes('general conference') || mtLower === 'general conference' || mtLower.includes('general');
@@ -1912,57 +1121,27 @@ function renderHeaderFromAdmin(map, admRows){
     const satLabel = satDate ? `Saturday: ${fmt.format(satDate)}` : '';
     const sunLabel = sunDate ? `Sunday: ${fmt.format(sunDate)}` : '';
     $('#meeting-date').textContent = [satLabel, sunLabel].filter(Boolean).join(' • ');
-    if (wardDetailsEl) wardDetailsEl.style.display = 'none';
     meetingTimeEl.style.display = 'none';
   } else if (meetingTime) {
     meetingTimeEl.textContent = meetingTime;
     meetingTimeEl.style.display = '';
-    if (wardDetailsEl) wardDetailsEl.style.display = wardDetails ? '' : 'none';
   } else {
     meetingTimeEl.style.display = 'none';
-    if (wardDetailsEl) wardDetailsEl.style.display = wardDetails ? '' : 'none';
   }
 
-  if(isStakeConference || isGeneralConference){
-    const mb = document.querySelector('.meta-box'); if(mb) mb.style.display = 'none';
-    const me = document.querySelector('.meta-extra'); if(me) me.style.display = 'none';
-  } else {
-    const mb = document.querySelector('.meta-box'); if(mb) mb.style.display = '';
-    const me = document.querySelector('.meta-extra'); if(me) me.style.display = '';
-
-    // Presiding
-    if(presiding){
-      const pelt = document.getElementById('presiding'); if(pelt) pelt.textContent = presiding;
-      const pLine = document.getElementById('presiding-line'); if(pLine) pLine.style.display = '';
-    } else {
-      const pLine = document.getElementById('presiding-line'); if(pLine) pLine.style.display = 'none';
-    }
-
-    // Conducting
-    if(conducting){
-      const celt = document.getElementById('conducting'); if(celt) celt.textContent = conducting;
-      const cLine = document.getElementById('conducting-line'); if(cLine) cLine.style.display = '';
-    } else {
-      const cLine = document.getElementById('conducting-line'); if(cLine) cLine.style.display = 'none';
-    }
-
-    // Chorister & Organist
-    if(chorister){
-      const ch = document.getElementById('chorister'); if(ch) ch.textContent = chorister;
-      const chLine = document.getElementById('chorister-line'); if(chLine) chLine.style.display = '';
-    } else {
-      const chLine = document.getElementById('chorister-line'); if(chLine) chLine.style.display = 'none';
-    }
-
-    if(organist){
-      const og = document.getElementById('organist'); if(og) og.textContent = organist;
-      const ogLine = document.getElementById('organist-line'); if(ogLine) ogLine.style.display = '';
-    } else {
-      const ogLine = document.getElementById('organist-line'); if(ogLine) ogLine.style.display = 'none';
+  $('#roles').replaceChildren();
+  if(!isStakeConference && !isGeneralConference){
+    for(const [label, value] of Object.entries({Presiding:presiding, Conducting:conducting, Chorister:chorister, Organist:organist})){
+      if(value){
+        const role = node('div','role',label);
+        role.append(node('span','',value));
+        $('#roles').append(role);
+      }
     }
   }
-
-  // Stake conference behavior
+  $('#team').hidden = !$('#roles').childElementCount;
+  $('.meta i').hidden = !$('#meeting-date').textContent || !meetingTimeEl.textContent;
+  $('#service').textContent = [headingMeetingType, $('#meeting-date').textContent, meetingTimeEl.textContent].filter(Boolean).join(' · ');
   if (isStakeConference) {
     const events = parseConferenceEvents(admRows);
     let container = document.getElementById('conference-events');
@@ -2041,11 +1220,11 @@ async function run(){
     return;
   }
 
-  let adminCsvUrl = config.admin_csv_url || (config.sheet_id && config.admin_gid ? buildCsvUrl(config.sheet_id, config.admin_gid) : null);
-  let agendaCsvUrl = config.agenda_csv_url || (config.sheet_id && config.agenda_gid ? buildCsvUrl(config.sheet_id, config.agenda_gid) : null);
-  let leadershipCsvUrl = config.leadership_csv_url || (config.sheet_id && config.leadership_gid ? buildCsvUrl(config.sheet_id, config.leadership_gid) : null);
-  let announcementsCsvUrl = config.announcements_csv_url || (config.sheet_id && config.announcements_gid ? buildCsvUrl(config.sheet_id, config.announcements_gid) : null);
-  let calendarCsvUrl = config.calendar_csv_url || (config.sheet_id && config.calendar_gid ? buildCsvUrl(config.sheet_id, config.calendar_gid) : null);
+  let adminCsvUrl = config.admin_csv_url || (config.sheet_id && config.admin_gid != null ? buildCsvUrl(config.sheet_id, config.admin_gid) : null);
+  let agendaCsvUrl = config.agenda_csv_url || (config.sheet_id && config.agenda_gid != null ? buildCsvUrl(config.sheet_id, config.agenda_gid) : null);
+  let leadershipCsvUrl = config.leadership_csv_url || (config.sheet_id && config.leadership_gid != null ? buildCsvUrl(config.sheet_id, config.leadership_gid) : null);
+  let announcementsCsvUrl = config.announcements_csv_url || (config.sheet_id && config.announcements_gid != null ? buildCsvUrl(config.sheet_id, config.announcements_gid) : null);
+  let calendarCsvUrl = config.calendar_csv_url || (config.sheet_id && config.calendar_gid != null ? buildCsvUrl(config.sheet_id, config.calendar_gid) : null);
  
   if(!adminCsvUrl){
     showError('No admin CSV URL available. Set admin_gid or admin_csv_url in config.json');
@@ -2157,7 +1336,7 @@ async function run(){
           if(isSpecialMeeting){
             const specialMeetingLabel = (specialMeetingTitle || '').toString().trim();
             if(specialMeetingLabel){
-              container.appendChild(createSingleLineRow(escapeHtml(specialMeetingLabel), 'special'));
+              container.appendChild(createSingleLineRow(specialMeetingLabel, 'special'));
               any = true;
               previousRenderedKey = 'special meeting';
             }
@@ -2202,7 +1381,7 @@ async function run(){
       if(key.includes('hymn')){
         const parsedHymn = parseHymnName(name);
         if(!parsedHymn){
-          container.appendChild(createRow(item, name, '', 'music'));
+          container.appendChild(createRow(item, name, extra, 'music'));
           any = true;
           previousRenderedKey = key;
           continue;
@@ -2288,7 +1467,7 @@ async function run(){
           any = true;
         } else {
           // generic non-sacrament non-testimony placeholder (unchanged)
-          pc.innerHTML = `<div class="meeting-placeholder"><div class="placeholder-text">${(adminMap['meeting type']||'').toString()}</div></div>`;
+          pc.innerHTML = `<div class="meeting-placeholder"><div class="placeholder-text">${escapeHtml(adminMap['meeting type'])}</div></div>`;
           any = true;
         }
       }
@@ -2299,36 +1478,21 @@ async function run(){
     }
 
     // Leadership
-    if (leadRows && leadRows.length) {
-      renderLeadership(leadRows);
-    
-      // find Exec Secretary and populate the appointments info line
-      const exec = findExecutiveSecretaryFromRows(leadRows);
-      updateAppointmentsInfoBox(exec);
-    } else {
-      const ll = document.getElementById('leaders-list');
-      if (ll) ll.innerHTML = '<div class="muted small">No leadership data found.</div>';
-      // no leadership -> hide info
-      updateAppointmentsInfoBox(null);
-    }
+
+    renderLeadership(leadRows || []);
+    updateAppointmentsInfoBox(findExecutiveSecretaryFromRows(leadRows));
     
     // Now render header and conference events AFTER the program content has been generated.
     renderHeaderFromAdmin(adminMap, admRows);
 
-     // render announcements (top of the three sections)
     renderAnnouncements(annRows || admRows);
 
     // render Activities & Events from Calendar tab
     renderActivities(calRows || []);
     
-    initShare();
 
     clearError();
 
-    // wire collapsibles + menu section shortcuts
-    initCollapsibles();
-    initSideMenu();
-    initPwaInstall();
     hideLoadFailurePrompt();
 
   } catch(err){
@@ -2339,39 +1503,9 @@ async function run(){
 }
 
 
-
-function setCollapsibleState(btn, expanded){
-  if(!btn) return;
-  const target = btn.getAttribute('data-target');
-  const panel = target ? document.getElementById(target) : null;
-  btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-  if(panel) panel.style.display = expanded ? 'block' : 'none';
-}
-
-function initCollapsibles(){
-  document.querySelectorAll('.collapsible-toggle').forEach(btn => {
-    if(btn.dataset.boundCollapsible === 'true') return;
-    setCollapsibleState(btn, false);
-    btn.addEventListener('click', () => {
-      const expanded = btn.getAttribute('aria-expanded') === 'true';
-      setCollapsibleState(btn, !expanded);
-    });
-    btn.dataset.boundCollapsible = 'true';
-  });
-}
-
-function expandAndScrollToSection(sectionId){
-  const section = document.getElementById(sectionId);
-  if(!section) return;
-  const toggle = section.querySelector('.collapsible-toggle');
-  if(toggle) setCollapsibleState(toggle, true);
-  section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-
-
 function detectInstallPlatform(){
   const ua = (navigator.userAgent || '').toLowerCase();
-  const isIos = /iphone|ipad|ipod/.test(ua);
+  const isIos = /iphone|ipad|ipod/.test(ua) || (ua.includes("macintosh") && navigator.maxTouchPoints > 1);
   const isAndroid = /android/.test(ua);
   return { isIos, isAndroid };
 }
@@ -2385,6 +1519,7 @@ function updateInstallStatus(msg){
   if(msg){
     statusEl.hidden = false;
     statusEl.textContent = msg;
+    statusEl.scrollIntoView({block:'nearest'});
   } else {
     statusEl.hidden = true;
     statusEl.textContent = '';
@@ -2432,7 +1567,7 @@ async function handleInstallAppClick(){
 }
 
 function initPwaInstall(){
-  const installBtn = document.getElementById('side-install-app');
+  const installBtn = document.getElementById('install');
   if(!installBtn || installBtn.dataset.boundInstall === 'true') return;
 
   window.addEventListener('beforeinstallprompt', (event) => {
@@ -2463,68 +1598,558 @@ function initPwaInstall(){
   installBtn.dataset.boundInstall = 'true';
 }
 
-function initSideMenu(){
-  const overlay = document.getElementById('menu-overlay');
-  const openBtn = document.getElementById('menu-open');
-  const closeBtn = document.getElementById('menu-close');
-  const scrim = document.getElementById('menu-scrim');
-  if(!overlay || !openBtn || !closeBtn || !scrim) return;
-  if(overlay.dataset.boundMenu === 'true') return;
-
-  const openMenu = () => {
-    overlay.hidden = false;
-    document.body.style.overflow = 'hidden';
-  };
-  const closeMenu = () => {
-    overlay.hidden = true;
-    document.body.style.overflow = '';
-  };
-
-  openBtn.addEventListener('click', openMenu);
-  closeBtn.addEventListener('click', closeMenu);
-  scrim.addEventListener('click', closeMenu);
-
-  overlay.querySelectorAll('.side-menu-link').forEach(link => {
-    link.addEventListener('click', () => {
-      closeMenu();
-      const id = link.getAttribute('data-section');
-      if(id) expandAndScrollToSection(id);
-    });
+const paths = {
+  check: 'M4 12l5 5L20 6',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6',
+  phone:
+    'M6 3h2l2 5-2.5 2.5a16 16 0 0 0 6 6L16 14l5 2v2a3 3 0 0 1-3.5 3C11 20 4 13 3 6.5A3 3 0 0 1 6 3Z',
+  message:
+    'M21 11.5a9 8.5 0 0 1-9 8.5 10 10 0 0 1-4.5-1L3 21l1.2-4.8A8.5 8.5 0 0 1 3 11.5a9 8.5 0 1 1 18 0ZM8 10h8M8 14h5',
+  page: 'M5 2h14a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1ZM8 7h8M8 12h8M8 17h5',
+  home: 'M3 10 12 3l9 7v10H3zM9 20v-7h6v7',
+  plus: 'M3 4h18v16H3zM7 12h10M12 7v10',
+  pin: 'M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 1 1 14 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
+  clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 6v6l4 2',
+  cross: 'M5 12h14M12 5v14',
+  share: 'M12 15V2m-4 4 4-4 4 4M7 10H4v11h16V10h-3',
+  star: 'M12 0L13.6 10 21 12 13.6 14 12 24 10.4 14 3 12 10.4 10Z',
+  people:
+    'M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 20v-1q0-5 8-5t8 5v1M17 5q5 3 0 6M19 15q3 1 3 5',
+  music:
+    'M9 17V6l11-3v12M9 9l11-3M9 17a3.2 2.6-20 1 1-6 2 3.2 2.6-20 1 1 6-2M20 15a3.2 2.6-20 1 1-6 2 3.2 2.6-20 1 1 6-2',
+  book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+  talk: 'M3 10h18l-2 4H5zM7 14l1 7h8l1-7M15 10V6l-3-2M10 3l2 1',
+  chev: 'M9 6l6 6-6 6',
+  close: 'M6 6l12 12M18 6 6 18',
+  wheat:
+    'M12 23V9M12 9Q7 5 12 1Q17 5 12 9ZM12 14Q5 14 5 7Q11 8 12 14ZM12 14Q19 14 19 7Q13 8 12 14ZM12 20Q5 20 4 14Q10 14 12 20ZM12 20Q19 20 20 14Q14 14 12 20Z',
+  bell: 'M3 18h18q-3-3-3-8a6 6 0 0 0-12 0q0 5-3 8M10 21q2 2 4 0M12 2v2',
+  calendar: 'M3 5h18v16H3zM3 10h18M8 3v4M16 3v4',
+};
+const icon = (k) =>
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path ' +
+  (k === 'star' ? 'fill="currentColor" stroke="none" ' : '') +
+  'd="' +
+  paths[k] +
+  '"/></svg>';
+document
+  .querySelectorAll('[data-icon]')
+  .forEach((e) => (e.innerHTML = icon(e.dataset.icon)));
+const dialog = $('#pop');
+$('#close').onclick = () => dialog.close();
+function modal(title) {
+  $('#pop h2').textContent = title;
+  $('#content').replaceChildren();
+  dialog.showModal();
+}
+const sizes = [100, 115, 130];
+let selectedSize = 100;
+function scale(n) {
+  selectedSize = sizes.includes(n) ? n : 100;
+  document.documentElement.style.fontSize = selectedSize + '%';
+  document.documentElement.dataset.text =
+    selectedSize > 100 ? 'large' : 'standard';
+  if (dialog.open) dialog.close();
+  try {
+    localStorage.setItem('font', selectedSize);
+  } catch {}
+}
+try {
+  scale(Number(localStorage.getItem('font')));
+} catch {}
+$('#size').onclick = () => {
+  modal('Text size');
+  sizes.forEach((n, i) => {
+    const button = document.createElement('button');
+    button.style.fontSize = n / selectedSize + 'rem';
+    button.textContent = ['Standard', 'Large', 'Extra large'][i];
+    button.setAttribute('aria-pressed', String(n === selectedSize));
+    if (n === selectedSize)
+      button.insertAdjacentHTML('beforeend', icon('check'));
+    button.onclick = () => scale(n);
+    $('#content').appendChild(button);
   });
-
-  overlay.dataset.boundMenu = 'true';
-}
-
-
-function initMobileScrollStrip(){
-  const threshold = 28;
-  const getScrollY = () => Math.max(
-    window.pageYOffset || 0,
-    document.documentElement ? document.documentElement.scrollTop || 0 : 0,
-    document.body ? document.body.scrollTop || 0 : 0
+};
+// The masthead can grow with the reader's font preference.
+const mast = $('header.mast');
+const measure = () =>
+  document.documentElement.style.setProperty(
+    '--mast',
+    mast.offsetHeight + 'px',
   );
+new ResizeObserver(measure).observe(mast);
+measure();
 
-  const update = () => {
-    const isMobile = window.matchMedia('(max-width: 900px)').matches;
-    const y = getScrollY();
-    const atTop = y <= 2;
-    document.body.classList.toggle('mobile-scrolled', isMobile && y > threshold && !atTop);
-  };
-
-  window.addEventListener('scroll', update, { passive: true });
-  window.addEventListener('resize', update);
-  window.addEventListener('orientationchange', update);
-  window.addEventListener('touchend', update, { passive: true });
-  window.addEventListener('pageshow', update);
-  if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', update);
-    window.visualViewport.addEventListener('scroll', update);
+const drawer = $('#drawer'),
+  menu = $('#menu'),
+  sheet = $('.sheet');
+let closing = false,
+  current = 'program';
+function openDrawer() {
+  if (drawer.open) return;
+  drawer.showModal();
+  sheet.scrollTop = 0;
+  menu.setAttribute('aria-expanded', 'true');
+  drawer.getBoundingClientRect();
+  drawer.classList.add('opened');
+}
+function dismiss(after) {
+  if (closing) return;
+  closing = true;
+  menu.setAttribute('aria-expanded', 'false');
+  drawer.classList.remove('opened');
+  function finish() {
+    drawer.close();
+    closing = false;
+    if (after) after();
   }
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) finish();
+  else setTimeout(finish, 350);
+}
+menu.onclick = openDrawer;
+$('#shut').onclick = () => dismiss();
+drawer.addEventListener('click', (e) => {
+  if (e.target === drawer) dismiss();
+});
+drawer.addEventListener('cancel', (e) => {
+  e.preventDefault();
+  dismiss();
+});
+let touch;
+sheet.addEventListener('touchstart', (e) => (touch = e.touches[0]), {
+  passive: true,
+});
+sheet.addEventListener(
+  'touchend',
+  (e) => {
+    if (!touch) return;
+    const end = e.changedTouches[0];
+    if (
+      touch.clientX - end.clientX > 65 &&
+      Math.abs(touch.clientY - end.clientY) < 55
+    )
+      dismiss();
+    touch = null;
+  },
+  { passive: true },
+);
+function highlight(key) {
+  document.querySelectorAll('.drawerLinks [data-view]').forEach((b) => {
+    if (b.dataset.view === key) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+}
+function switchView(key, cover = false, focusTab = false) {
+  const target = ['announcements', 'leadership'].includes(key)
+    ? $('#' + key)
+    : null;
+  current = target ? 'ward' : key;
+  document
+    .querySelectorAll('main section')
+    .forEach((s) => (s.hidden = s.id !== current));
+  document
+    .querySelectorAll('nav [data-view]')
+    .forEach((b) => b.setAttribute('aria-pressed', b.dataset.view === current));
+  if (target)
+    document
+      .querySelectorAll('#ward details')
+      .forEach((s) => (s.open = s === target));
+  highlight(key === 'ward' ? $('#ward details[open]')?.id : key);
+  if (cover || matchMedia('(min-width:800px)').matches) window.scrollTo(0, 0);
+  else window.scrollTo(0, $('.hero').offsetHeight);
+  if (focusTab) {
+    const el = target
+      ? target.querySelector('summary')
+      : $('nav [aria-pressed="true"]');
+    el.focus({ preventScroll: true });
+    if (target) el.scrollIntoView({ block: 'center' });
+  }
+}
+document.querySelectorAll('[data-view]').forEach(
+  (b) =>
+    (b.onclick = () => {
+      const key = b.dataset.view;
+      if (drawer.open) dismiss(() => switchView(key, false, true));
+      else switchView(key);
+    }),
+);
+document.querySelectorAll('#ward details').forEach(
+  (d) =>
+    (d.ontoggle = () => {
+      if (current === 'ward')
+        highlight(d.open ? d.id : $('#ward details[open]')?.id);
+    }),
+);
+$('a.brand').onclick = (e) => {
+  e.preventDefault();
+  switchView('program', true);
+};
+$('#shareDrawer').onclick = () => dismiss(showShare);
 
-  update();
+function node(tag, className = '', text = '') {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = text;
+  return el;
 }
 
+function external(url, text, className = '') {
+  const link = node('a', className, text);
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
 
-initMobileScrollStrip();
+function createRow(label, name, extra, kind, url, number) {
+  const row = url ? external(url, '', 'row') : node('div', 'row');
+  const art = {
+    music: 'music',
+    speaker: 'talk',
+    prayer: 'book',
+    special: 'star',
+    testimony: 'people',
+  };
+  const badge = node('span', 'icon');
+  badge.innerHTML = icon(art[kind] || 'page');
+  const body = node('div');
+  const heading = node('small', '', label);
+  if (number) heading.append(node('strong', '', '#' + number));
+  if (label) body.append(heading);
+  body.append(name);
+  if (extra) body.append(node('small', 'source', extra));
+  row.append(badge, body);
+  if (url) row.insertAdjacentHTML('beforeend', icon('chev'));
+  return row;
+}
+
+function createHymnCard(title, number, label, url, source) {
+  return createRow(label, title, source, 'music', url, number);
+}
+
+function createSingleLineRow(text, kind) {
+  return createRow('', text, '', kind);
+}
+
+function createLineDivider() {
+  return node('hr', 'break');
+}
+
+function createDivider(label) {
+  const panel = node('div', 'sacrament');
+  const wheat = node('div', 'orn');
+  wheat.innerHTML = icon('wheat');
+  panel.append(wheat, node('h2', '', label));
+  return panel;
+}
+
+function renderAnnouncements(rows) {
+  const list = $('#announcements div');
+  list.replaceChildren();
+  for (const { text, url } of parseAnnouncements(rows)) {
+    const article = node('article', 'notice');
+    article.append(node('p', '', text));
+    const href = normalizeHref(url);
+    if (href) article.append(external(href, 'Learn more'));
+    list.append(article);
+  }
+  if (!list.childElementCount)
+    list.append(node('p', '', 'No announcements listed.'));
+}
+
+function calendarDate(raw) {
+  return /^\d{4}-\d\d-\d\d$/.test(raw)
+    ? new Date(raw + 'T00:00:00')
+    : new Date(raw);
+}
+
+function createActivityCard(ev) {
+  const card = node('article', 'event');
+  card.dataset.kind = ev.calendarType;
+  const head = node('div', 'eventHead');
+  const date = calendarDate(ev.start || ev.end);
+  if (!isNaN(date)) {
+    const stamp = node('div', 'stamp');
+    stamp.setAttribute('aria-hidden', 'true');
+    stamp.append(
+      node('b', '', date.toLocaleString(undefined, { month: 'short' })),
+      String(date.getDate()),
+    );
+    head.append(stamp);
+  }
+  const title = node('div');
+  title.append(
+    node('span', 'kind', ev.calendarType),
+    node('h3', '', ev.title || 'Event'),
+  );
+  head.append(title);
+  const body = node('div', 'eventBody');
+  const when = node(
+    'div',
+    'line',
+    formatEventDateRange(ev.start, ev.end, ev.allDay),
+  );
+  when.insertAdjacentHTML('afterbegin', icon('clock'));
+  body.append(when);
+  if (ev.location) {
+    const map = external(
+      'https://www.google.com/maps/search/?api=1&query=' +
+        encodeURIComponent(ev.location),
+      ev.location,
+      'line',
+    );
+    map.insertAdjacentHTML('afterbegin', icon('pin'));
+    body.append(map);
+  }
+  if (ev.description) {
+    const full = node('p');
+    full.innerHTML = createDescriptionWithInlineLinks(ev.description);
+    body.append(full);
+    if (ev.description.length > 140) {
+      const preview = node('p', '', ev.description.slice(0, 140) + '…');
+      full.hidden = true;
+      const toggle = node('button', 'more');
+      toggle.innerHTML = '<span>See more</span>' + icon('chev');
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.onclick = () => {
+        full.hidden = !full.hidden;
+        preview.hidden = !full.hidden;
+        toggle.setAttribute('aria-expanded', String(!full.hidden));
+        toggle.firstChild.textContent = full.hidden ? 'See more' : 'See less';
+      };
+      body.append(preview, toggle);
+    }
+  }
+  if (ev.url) body.append(external(ev.url, 'View event details'));
+  card.append(head, body);
+  return card;
+}
+
+function renderActivities(rows) {
+  const events = parseCalendarEvents(rows);
+  for (const event of events) event.calendarType ||= 'Other';
+  const filters = $('.filters');
+  const cards = $('#cards');
+  const selected = new Set();
+  const types = [...new Set(events.map((event) => event.calendarType))];
+  filters.replaceChildren();
+  function refresh() {
+    for (const [i, button] of [...filters.children].entries()) {
+      button.setAttribute(
+        'aria-pressed',
+        String(i ? selected.has(types[i - 1]) : !selected.size),
+      );
+    }
+    cards.replaceChildren(
+      ...events
+        .filter((ev) => !selected.size || selected.has(ev.calendarType))
+        .map(createActivityCard),
+    );
+    if (!events.length) {
+      cards.append(node('p', 'empty', 'No events listed.'));
+      const home = $('#side-ward-homepage');
+      if (!home.hidden)
+        cards.append(
+          external(home.href, 'See ward homepage for calendar events'),
+        );
+    }
+  }
+  for (const type of [null, ...types]) {
+    const button = node('button', '', type ?? 'All');
+    button.onclick = () => {
+      if (type === null) selected.clear();
+      else if (selected.has(type)) selected.delete(type);
+      else selected.add(type);
+      if (selected.size === types.length) selected.clear();
+      refresh();
+    };
+    filters.append(button);
+  }
+  refresh();
+}
+
+function normalizeTel(value) {
+  const tel = value.replace(/[ ().-]/g, '');
+  return /^\+?\d{7,15}$/.test(tel) ? tel : '';
+}
+
+function contactElement(value) {
+  const phone = normalizeTel(value);
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  const el = node(phone || email ? 'a' : 'span', '', value);
+  if (phone) el.href = 'tel:' + phone;
+  if (email)
+    el.href = 'mailto:' + encodeURIComponent(value).replace('%40', '@');
+  return el;
+}
+
+function updateAppointmentsInfoBox(exec) {
+  const container = $('#appointment');
+  container.replaceChildren();
+  if (!exec?.contact) return;
+  const row = contactElement(exec.contact);
+  row.className = 'appointment';
+  const info = node('span');
+  const line = node('span', 'contactLine', exec.name);
+  line.append(node('span', row.href ? 'number' : '', exec.contact));
+  info.append(node('strong', '', 'Bishop appointments'), line);
+  row.replaceChildren(info);
+  if (normalizeTel(exec.contact))
+    row.insertAdjacentHTML('beforeend', icon('phone'));
+  container.append(row);
+}
+
+let leadershipGroups = [];
+function renderLeadership(rows) {
+  const groups = [
+    ['Bishopric', []],
+    ['Ward administration', []],
+    ['Ward organizations', []],
+  ];
+  rows.forEach((row, index) => {
+    const [role, name, contact] = [0, 1, 2].map((i) => (row[i] || '').trim());
+    if (
+      !index &&
+      (/^(role|calling|key|name|contact)$/i.test(role) ||
+        (/name/i.test(name) && /contact/i.test(contact)))
+    )
+      return;
+    if (!role && !name && !contact) return;
+    const group = /secretary|clerk/i.test(role)
+      ? 1
+      : /bishop|^(first|second|1st|2nd) counselor$/i.test(role)
+        ? 0
+        : 2;
+    groups[group][1].push([role, name, contact]);
+  });
+  leadershipGroups = groups;
+  displayContacts();
+  if (!groups.some(([, members]) => members.length))
+    $('#noMatch').textContent = 'No leadership data available.';
+}
+
+function showShare() {
+  modal('Share program');
+  const url = location.href;
+  const title = document.title;
+  const status = node('p');
+  status.setAttribute('role', 'status');
+  const code = node('img');
+  code.hidden = true;
+  code.alt = 'Scan to open this program';
+  const actions = $('#content');
+  function action(label, handle) {
+    const button = node('button', '', label);
+    button.onclick = handle;
+    actions.append(button);
+  }
+  if (navigator.share)
+    action('Share link', async () => {
+      try {
+        await navigator.share({ title, url });
+        dialog.close();
+      } catch (e) {
+        if (e.name !== 'AbortError')
+          status.textContent = 'Use Copy link instead.';
+      }
+    });
+  action(
+    'Email',
+    () =>
+      (location.href =
+        'mailto:?subject=' +
+        encodeURIComponent(title) +
+        '&body=' +
+        encodeURIComponent(url)),
+  );
+  action('Copy link', async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      status.textContent = 'Link copied.';
+    } catch {
+      const field = node('textarea', '', url);
+      field.readOnly = true;
+      status.replaceChildren(field);
+      field.select();
+    }
+  });
+  action('QR code', () => {
+    code.onerror = () =>
+      (status.textContent = 'QR unavailable. Use Copy link instead.');
+    code.src =
+      'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=' +
+      encodeURIComponent(url);
+    code.hidden = false;
+  });
+  actions.append(status, code);
+}
+$('#share').onclick = showShare;
+
+function contactRow([role, name, number]) {
+  const phone = normalizeTel(number);
+  const item = document.createElement('li');
+  item.className = 'person';
+  const bio = document.createElement('div');
+  bio.className = 'bio';
+  const calling = document.createElement('span');
+  calling.className = 'roleName';
+  calling.textContent = role;
+  const displayName = document.createElement('strong');
+  displayName.textContent = name;
+  const digits = contactElement(number);
+  digits.className = 'digits';
+  digits.textContent = number;
+  if (phone)
+    digits.setAttribute('aria-label', 'Call ' + name + ' at ' + number);
+  bio.append(calling, displayName, digits);
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  if (phone)
+    for (const [method, label, art] of [
+      ['tel', 'Call', 'phone'],
+      ['sms', 'Text', 'message'],
+    ]) {
+      const link = document.createElement('a');
+      link.href = method + ':' + phone;
+      link.title = label + ' ' + name;
+      link.setAttribute('aria-label', link.title);
+      link.innerHTML = icon(art);
+      actions.append(link);
+    }
+  item.append(bio, actions);
+  return item;
+}
+function displayContacts() {
+  const target = $('#contacts');
+  const query = $('#findLeader').value.toLowerCase().trim().split(/\s+/);
+  target.replaceChildren();
+  for (const [label, members] of leadershipGroups) {
+    const matching = members.filter(([role, name, number]) => {
+      const terms = [
+        label,
+        role,
+        name,
+        number,
+        number.replaceAll('-', ''),
+        role.replace('1st', 'First').replace('2nd', 'Second'),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return query.every((word) => terms.includes(word));
+    });
+    if (!matching.length) continue;
+    const title = document.createElement('h3');
+    title.textContent = label;
+    const list = document.createElement('ul');
+    list.setAttribute('aria-label', label);
+    list.append(...matching.map(contactRow));
+    target.append(title, list);
+  }
+  $('#noMatch').hidden = target.childElementCount > 0;
+}
+$('#findLeader').addEventListener('input', displayContacts);
+displayContacts();
+
+initPwaInstall();
 initLoadFailurePrompt();
 run();
