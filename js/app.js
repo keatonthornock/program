@@ -298,6 +298,7 @@ function findExecutiveSecretaryFromRows(rows){
 let loadFailurePromptInitialized = false;
 
 function showLoadFailurePrompt(message){
+  if (!document.querySelector('.hero img').hasAttribute('src')) applySeasonalThemeFromAdminDate({});
   const prompt = document.getElementById('load-failure-prompt');
   const messageEl = document.getElementById('load-failure-message');
   if(!prompt) return;
@@ -820,7 +821,23 @@ function applySeasonalThemeFromAdminDate(adminMap){
   const currentDate = parseAdminDateToDateOnly(adminDateRaw);
   const useLentTheme = currentDate ? isDateWithinLentWindow(currentDate) : false;
 
-  body.dataset.theme = useLentTheme ? 'lent' : 'default';
+  const christmas = currentDate && currentDate.getMonth() === 11 && currentDate.getDate() <= 25;
+  const theme = useLentTheme ? 'lent' : christmas ? 'christmas' : 'default';
+  body.dataset.theme = theme;
+
+  const hero = document.querySelector('.hero img');
+  function restoreBanner() {
+    hero.onerror = null;
+    hero.alt = hero.dataset.defaultAlt;
+    hero.src = hero.dataset.defaultSrc;
+  }
+  if (theme === 'default') return restoreBanner();
+
+  hero.onerror = restoreBanner;
+  hero.alt = useLentTheme
+    ? 'The resurrected Savior walking into the light outside the tomb'
+    : 'A shepherd with his flock looking toward the star of Bethlehem';
+  hero.src = useLentTheme ? 'images/lent.jpeg' : 'images/christmas.avif';
 }
 
 function findUtcForTimeZoneLocal(year, month, day, hour, minute = 0, timeZone = 'America/Denver'){
@@ -1867,6 +1884,8 @@ function calendarDate(raw) {
 function createActivityCard(ev) {
   const card = node('article', 'event');
   card.dataset.kind = ev.calendarType;
+  const category = String(ev.calendarType ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+  card.classList.toggle('is-ward', ['ward', 'ward activity', 'ward activities'].includes(category));
   const head = node('div', 'eventHead');
   const date = calendarDate(ev.start || ev.end);
   if (!isNaN(date)) {
