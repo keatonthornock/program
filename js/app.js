@@ -1884,8 +1884,7 @@ function calendarDate(raw) {
 function createActivityCard(ev) {
   const card = node('article', 'event');
   card.dataset.kind = ev.calendarType;
-  const category = String(ev.calendarType ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
-  card.classList.toggle('is-ward', ['ward', 'ward activity', 'ward activities'].includes(category));
+  card.classList.toggle('is-ward', /\bward\b/i.test(ev.calendarType ?? ''));
   const head = node('div', 'eventHead');
   const date = calendarDate(ev.start || ev.end);
   if (!isNaN(date)) {
