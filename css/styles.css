@@ -1522,7 +1522,7 @@ body[data-theme="lent"] {
   --start: #ede5f1;
   --finish: #f9f6f8;
   --end: 57,31,74;
-  --mobile-position: 77%;
+  --anchor: .77;
   --desktop-position: 65%;
 }
 
@@ -1544,7 +1544,7 @@ body[data-theme="christmas"] {
   --start: #f4e0dc;
   --finish: #fcf5ef;
   --end: 91,17,29;
-  --mobile-position: 49%;
+  --anchor: .49;
   --desktop-position: 42%;
 }
 
@@ -1555,24 +1555,17 @@ body:is([data-theme="lent"], [data-theme="christmas"]) {
   & .hero {
     background: rgb(var(--end));
   }
-  & .hero img {
-    object-position: 50% var(--mobile-position);
-  }
-  & .caption {
-    position: static;
-  }
+  /* Use the default caption-relative fade without a second image mask. */
   & .caption:before {
-    inset: 0;
-    background: linear-gradient(to top, rgb(var(--end)), rgba(var(--end), .68) 12%,
-      rgba(var(--end), .60) 20%, rgba(var(--end), .46) 27%, rgba(var(--end), .12) 39%, transparent 52%);
+    background: linear-gradient(transparent, rgba(var(--end), .72) 116px, rgb(var(--end)));
   }
   @media (max-width: 799px) {
     & .hero {
       min-height: clamp(398px, 120vw, 600px);
     }
     & .hero img {
-      height: calc(100% - 54px);
-      mask-image: linear-gradient(#000 calc(100% - 32px), transparent);
+      /* Keep the original top crop where enough painting remains below it. */
+      object-position: 50% max(100%, calc((100% - 54px) * var(--anchor)));
     }
     & .caption {
       padding-bottom: 26px;
@@ -1581,16 +1574,12 @@ body:is([data-theme="lent"], [data-theme="christmas"]) {
       min-height: clamp(455px, 135vw, 665px);
     }
     html[data-text="large"] & .hero img {
-      height: calc(100% - 100px);
+      object-position: 50% max(100%, calc((100% - 100px) * var(--anchor)));
     }
   }
   @media (min-width: 800px) {
     & .hero img {
       object-position: 50% var(--desktop-position);
-    }
-    & .caption:before {
-      background: linear-gradient(to top, rgb(var(--end)), rgba(var(--end), .67) 17%,
-        rgba(var(--end), .46) 32%, transparent 55%);
     }
   }
 }
