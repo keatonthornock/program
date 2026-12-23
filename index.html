@@ -32,17 +32,18 @@
       >
         <i></i><i></i><i></i>
       </button>
-      <a class="brand" href="#top" aria-description="Return to program cover"
-        >Ward Program</a
+      <button id="cover" aria-label="Return to program cover" data-icon="ward-mark"></button>
+      <div class="brand">Ward Program</div>
+      <button
+        id="size"
+        aria-label="Text size"
+        title="Text size"
+        aria-haspopup="dialog"
+        aria-controls="pop"
       >
-      <a
-        class="learn"
-        aria-label="Learn more about the Church"
-        href="https://www.churchofjesuschrist.org/comeuntochrist"
-        target="_blank"
-        rel="noopener"
-        >Learn More</a
-      >
+        <span class="typeMark" aria-hidden="true"><small>A</small>A</span>
+        <span class="typeLabel">Text size</span>
+      </button>
     </header>
     <aside class="hero" aria-label="Sunday service">
       <img
@@ -63,20 +64,10 @@
     <main>
       <div class="sectionBar">
         <nav aria-label="Ward program">
-          <button data-view="program" aria-pressed="true">Program</button>
-          <button data-view="events" aria-pressed="false">Events</button>
-          <button data-view="ward" aria-pressed="false">Ward Info</button>
+          <button data-view="program" aria-pressed="true"><span data-icon="tab-book"></span>Program</button>
+          <button data-view="events" aria-pressed="false"><span data-icon="tab-calendar"></span>Events</button>
+          <button data-view="ward" aria-pressed="false"><span data-icon="tab-chapel"></span>Ward Info</button>
         </nav>
-        <button
-          id="size"
-          aria-label="Text size"
-          title="Text size"
-          aria-haspopup="dialog"
-          aria-controls="pop"
-        >
-          <span class="typeMark" aria-hidden="true"><small>A</small>A</span>
-          <span class="typeLabel">Text size</span>
-        </button>
       </div>
       <div id="info-note" role="alert" hidden></div>
       <div id="load-failure-prompt" role="alert" hidden>
@@ -84,32 +75,44 @@
         <button id="load-failure-refresh">Refresh</button>
       </div>
       <section id="program">
-        <details id="team" hidden>
-          <summary>
-            <span data-icon="people"></span>Meeting participants
-          </summary>
-          <div id="roles"></div>
-        </details>
+        <div class="sectionHeading" id="order" hidden>
+          <h2>Order of Worship</h2>
+          <span data-icon="sprig"></span>
+          <button id="team" aria-expanded="false" aria-controls="roles" hidden>
+            <span data-icon="users"></span>Participants
+          </button>
+        </div>
+        <div id="roles" hidden></div>
         <div id="program-content" aria-live="polite">Loading program…</div>
       </section>
 
       <section id="events" hidden>
-        <h2>Activities &amp; Events</h2>
+        <div class="sectionHeading"><h2>Activities &amp; Events</h2><span data-icon="sprig"></span></div>
         <div class="filters" role="group" aria-label="Filter by calendar"></div>
         <div id="cards" aria-live="polite"></div>
       </section>
       <section id="ward" hidden>
-        <h2>Ward information</h2>
+        <div class="sectionHeading">
+          <h2>Ward information</h2>
+        </div>
+        <a
+          class="learn"
+          href="https://www.churchofjesuschrist.org/comeuntochrist"
+          target="_blank"
+          rel="noopener"
+        >
+          <span>Learn more about the Church&nbsp;<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></span>
+        </a>
         <div id="appointment"></div>
-        <details id="announcements" open>
+        <details id="announcements">
           <summary><span data-icon="bell"></span>Announcements</summary>
           <div></div>
         </details>
         <details id="leadership">
-          <summary><span data-icon="people"></span>Ward Leadership</summary>
+          <summary><span data-icon="users"></span>Ward Leadership</summary>
           <div class="directory">
             <label class="find"
-              ><span data-icon="search"></span>
+              ><span data-icon="find"></span>
               <input
                 id="findLeader"
                 type="search"
@@ -124,16 +127,10 @@
             </p>
           </div>
         </details>
-        <a
-          class="outline"
-          href="https://www.churchofjesuschrist.org/comeuntochrist"
-          target="_blank"
-          rel="noopener"
-          >Learn more about the Church</a
-        >
       </section>
       <footer>
         <button id="share"><span data-icon="share"></span>Share program</button>
+        <div class="flourish" data-icon="flourish" aria-hidden="true"></div>
         <div id="footer-ward-site"></div>
       </footer>
     </main>
