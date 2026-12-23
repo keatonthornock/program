@@ -83,7 +83,7 @@ function getDisplayUrl(rawUrl, maxLen = 48){
 
 function stripBOM(s){ return s && s.charCodeAt(0) === 0xFEFF ? s.slice(1) : s; }
 
-function parseCSVtoRows(text){
+function parseCSVtoRows(text, { keepBlankRows = false } = {}) {
   text = stripBOM(text || '');
   const rows = [];
   let row = [], field = '', quoted = false;
@@ -100,7 +100,7 @@ function parseCSVtoRows(text){
       row.push(field.trim());
       field = '';
     } else if(i === text.length || (!quoted && (ch === '\r' || ch === '\n'))){
-      if(row.length || field.trim()) rows.push([...row, field.trim()]);
+      if(keepBlankRows || row.length || field.trim()) rows.push([...row, field.trim()]);
       row = [];
       field = '';
       if(ch === '\r' && text[i + 1] === '\n') i++;
@@ -396,43 +396,26 @@ function isSpecialMeetingResumeItem(key){
 }
 
 
-function updateFooterWardWebsite(wardName, wardWebsiteRaw){
-  const footerSiteEl = document.getElementById('footer-ward-site');
-  const sideSiteEl = document.getElementById('side-ward-homepage');
-  if(!footerSiteEl) return;
-
-  const website = (wardWebsiteRaw || '').toString().trim();
-  const githubHref = 'https://github.com/keatonthornock/program';
-  const setupLinkText = 'Set up your own digital ward program';
-  const footerLinks = [];
-
-  if(!normalizeHref(website)){
-    footerSiteEl.hidden = false;
-    footerLinks.push(
-      `<a href="${githubHref}" target="_blank" rel="noopener">${setupLinkText}</a>`
-    );
-    footerSiteEl.innerHTML = footerLinks.join('<br>');
-    if(sideSiteEl){
-      sideSiteEl.hidden = true;
-      sideSiteEl.removeAttribute('href');
-    }
-    return;
+function updateFooterWardWebsite(wardName, wardWebsiteRaw, stake) {
+  const website = normalizeHref(wardWebsiteRaw);
+  // A homepage needs a web host, even when a browser accepts escaped spaces.
+  const href = /^https?:\/\//.test(website) && !/%20/i.test(new URL(website).hostname)
+    ? website : '';
+  const identity = () => href ? external(href, wardName) : node('span', '', wardName);
+  for (const brand of document.querySelectorAll('.brand')) {
+    brand.replaceChildren(identity());
+    if (stake) brand.append(node('small', '', stake));
   }
+  const home = $('#side-ward-homepage');
+  home.hidden = !href;
+  if (href) home.href = href;
+  else home.removeAttribute('href');
 
-  const safeWardName = escapeHtml((wardName || 'Ward').toString().trim() || 'Ward');
-  const href = normalizeHref(website);
-  footerSiteEl.hidden = false;
-  footerLinks.push(
-    `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${safeWardName} Homepage</a>`,
-    `<a href="${githubHref}" target="_blank" rel="noopener">${setupLinkText}</a>`
+  $('#footer-ward-site').replaceChildren(
+    identity(),
+    external('https://github.com/keatonthornock/program', 'Set up your own digital ward program'),
   );
-  footerSiteEl.innerHTML = footerLinks.join('<br>');
-  if(sideSiteEl){
-    sideSiteEl.hidden = false;
-    sideSiteEl.href = href;
-  }
 }
-
 
 function shouldRenderAgendaItem(key, meetingType){
 
@@ -464,41 +447,68 @@ function shouldRenderAgendaItem(key, meetingType){
   return true;
 }
 
-function shouldInsertLineDivider(currentKey, previousKey){
-  if(!currentKey) return false;
+// Administrative data may continue immediately after the announcement section.
+const adminSectionKeys = new Set([
+  'ward', 'stake', 'title', 'ward website',
+  'meeting type', 'meeting time', 'upcoming sunday', 'upcoming sunday date',
+  'presiding', 'conducting', 'chorister', 'organist', 'event', 'events',
+  'timing', 'meeting participants', 'participants', 'meeting information',
+  'ward information', 'administrative', 'agenda', 'announcements', 'calendar',
+  'ward leadership', 'calendarconfig', 'hymn directory', 'ward name', 'stake name',
+]);
 
-  const isSacramentBoundary = k => /administration of the sacrament/i.test(k || '');
-  if(isSacramentBoundary(currentKey) || isSacramentBoundary(previousKey)) return false;
+function isAdminBoundary(row, text, url) {
+  const key = text.toLowerCase().replace(/\s+/g, ' ').replace(/\s*:\s*$/, '')
+    .replace(/\s*\(optional\)$/, '');
+  if (adminSectionKeys.has(key)) return true;
+  if (/^(?:(?:general|stake) )?conference(?: events?(?: and timing)?| timing| schedule| dates?)?$/.test(key)) return true;
+  // Weekend dates can be generic or qualified by a conference or session.
+  if (/\b(?:saturday|sunday)\b/.test(key) && /(?:^date\b|\bdate$)/.test(key)) return true;
+  if (/^(?:[\w-]+ )*(?:settings?|configuration|config|metadata|admin keys?)$/.test(key)) return true;
 
-  const isInvocation = /invocation|opening prayer/i.test(previousKey || '');
-  const isIntermediateHymn = /intermediate hymn/i.test(currentKey);
-  const isClosingHymn = /closing hymn/i.test(currentKey);
-
-  return isInvocation || isIntermediateHymn || isClosingHymn;
+  // Legacy notices occupy only A (text) and optionally B (a link). Stop at
+  // other tables or unknown setting/value rows, even without a blank line.
+  if (row.slice(2).some(cell => String(cell ?? '').trim())) return true;
+  if (!url) return false;
+  const href = normalizeHref(url);
+  if (!href) return true;
+  if (/^(?:mailto|tel):/i.test(href)) return false;
+  // normalizeHref also accepts bare words and numeric dates as hostnames.
+  const link = new URL(href);
+  return !!link.username || !!link.password || /%20/i.test(link.hostname) ||
+    !/\.[a-z][a-z0-9-]*$/i.test(link.hostname);
 }
 
-function parseAnnouncements(admRows){
-  // returns [{text: '...', url: '...'}, ...] or [] if none
-  if(!Array.isArray(admRows)) return [];
-  for(let i=0;i<admRows.length;i++){
-    const row = (admRows[i] || []).map(c => (c||'').toString().trim().toLowerCase());
-    if(!row[0]) continue;
-    // find header row that includes "announcement" in first column
-    if(row[0].includes('announcement') || row[0].includes('announcements')){
-      // confirm second column is header-ish (optional)
-      // collect following rows until blank first cell
-      const out = [];
-      for(let j = i + 1; j < admRows.length; j++){
-        const r = admRows[j];
-        if(!r || !r[0] || r[0].toString().trim() === '') break;
-        const txt = (r[0]||'').toString().trim();
-        const url = (r[1]||'').toString().trim();
-        if(txt) out.push({ text: txt, url: url || null });
-      }
-      return out;
+function parseAnnouncements(rows, dedicated = true) {
+  if (!Array.isArray(rows)) return [];
+  const notices = [];
+  let started = false;
+  for (const row of rows) {
+    const text = String(row?.[0] ?? '').trim();
+    const url = String(row?.[1] ?? '').trim();
+    if (!text) {
+      if (started && !dedicated) break;
+      continue;
     }
+    if (!started) {
+      // An independent tab may also contain a headerless paste.
+      const header = /^(?:ward\s+)?announcements?(?:\s+(?:text|message|\(optional\)))?:?$/i.test(text);
+      if (!dedicated && !header) continue;
+      started = true;
+      const linkHeader = /^(?:announcement\s+)?(?:url|link|hyperlink)(?:\s*\(optional\))?$/i.test(url);
+      if (header && (!dedicated || !url || linkHeader)) continue;
+    }
+    if (!dedicated && isAdminBoundary(row, text, url)) break;
+    notices.push({ text, url });
   }
-  return [];
+  return notices;
+}
+
+// Only standalone audience names qualify. Unknown labels remain ordinary cards.
+function isAudienceLabel(text) {
+  if (/[\r\n]/.test(text)) return false;
+  const label = text.replace(/\s+/g, ' ');
+  return /^(?:ALL MEMBERS|YOUNG SINGLE ADULTS|\d{2}\+ SINGLE ADULTS|SNAP\s*[-–—]\s*SPECIAL NEEDS ACTIVITIES PROGRAM)$/.test(label);
 }
 
 function asTruthy(value){
@@ -1123,10 +1133,7 @@ function renderHeaderFromAdmin(map, admRows){
 
 
   document.title = [headingMeetingType, ward, title].filter(Boolean).join(' — ');
-  for(const brand of document.querySelectorAll('.brand')){
-    brand.replaceChildren(ward || title, node('small', '', stake));
-  }
-  updateFooterWardWebsite(ward, wardWebsite);
+  updateFooterWardWebsite(ward || title, wardWebsite, stake);
   const meetingTime = map['meeting time'] || '';
   const meetingTimeEl = $('#meeting-time');
   const mtLower = meetingType.toLowerCase();
@@ -1157,7 +1164,14 @@ function renderHeaderFromAdmin(map, admRows){
       }
     }
   }
-  $('#team').hidden = !$('#roles').childElementCount;
+  const hasRoles = !!$('#roles').childElementCount;
+  $('#team').hidden = !hasRoles;
+  if (hasRoles) {
+    const heading = node('h3', '', 'Meeting participants');
+    heading.insertAdjacentHTML('afterbegin', icon('users'));
+    $('#roles').prepend(heading);
+  }
+  syncParticipants();
   $('.meta i').hidden = !$('#meeting-date').textContent || !meetingTimeEl.textContent;
   $('#service').textContent = [headingMeetingType, $('#meeting-date').textContent, meetingTimeEl.textContent].filter(Boolean).join(' · ');
   if (isStakeConference) {
@@ -1289,7 +1303,10 @@ async function run(){
     const admRows = parseCSVtoRows(admText);
     const agRows = parseCSVtoRows(agText);
     const leadRows = leadText ? parseCSVtoRows(leadText) : null;
-    const annRows  = annText  ? parseCSVtoRows(annText)  : null;
+    // Only the legacy Administrative section ends at the first empty row.
+    const annRows = annText === null
+      ? parseCSVtoRows(admText, { keepBlankRows: true })
+      : parseCSVtoRows(annText);
     const calRows  = calText  ? parseCSVtoRows(calText)  : null;
 
     // build admin map
@@ -1315,7 +1332,7 @@ async function run(){
     const isTestimony = meetingType.includes('testimony');
     const isSacrament = meetingType.includes('sacrament') || meetingType === '' || meetingType === 'sacrament meeting' || isSpecialMeeting;
 
-    let previousRenderedKey = '';
+    $('#order').hidden = !isSacrament && !isTestimony;
     let suppressSpecialMeetingMiddleSection = false;
     for (let i = 0; i < agRows.length; i++) {
       const r = agRows[i];
@@ -1349,14 +1366,12 @@ async function run(){
         if(isSacrament || isTestimony){
           container.appendChild(createDivider(item));
           any = true;
-          previousRenderedKey = itemKey;
 
           if(isSpecialMeeting){
             const specialMeetingLabel = (specialMeetingTitle || '').toString().trim();
             if(specialMeetingLabel){
               container.appendChild(createSingleLineRow(specialMeetingLabel, 'special'));
               any = true;
-              previousRenderedKey = 'special meeting';
             }
             suppressSpecialMeetingMiddleSection = true;
           }
@@ -1364,7 +1379,6 @@ async function run(){
         if(isTestimony){
           container.appendChild(createSingleLineRow('Testimonies of the Congregation', 'testimony'));
           any = true;
-          previousRenderedKey = 'testimonies of the congregation';
         }
         continue;
       }
@@ -1388,20 +1402,12 @@ async function run(){
         continue;
       }
 
-      const hymnWithoutCard = key.includes('hymn') && !parseHymnName(name);
-
-      if(!hymnWithoutCard && shouldInsertLineDivider(key, previousRenderedKey)){
-        container.appendChild(createLineDivider());
-        any = true;
-      }
-
       // hymn handling
       if(key.includes('hymn')){
         const parsedHymn = parseHymnName(name);
         if(!parsedHymn){
           container.appendChild(createRow(item, name, extra, 'music'));
           any = true;
-          previousRenderedKey = key;
           continue;
         }
 
@@ -1410,21 +1416,18 @@ async function run(){
         const hymnUrl = getHymnUrl(hymnTitle, hymnNumber, extra, slugOverride);
         container.appendChild(createHymnCard(hymnTitle, hymnNumber, item, hymnUrl, extra));
         any = true;
-        previousRenderedKey = key;
         continue;
       }
 
       if(key.startsWith('speaker') || key === 'testimony' || key.includes('testimon')){
         container.appendChild(createRow('Speaker', name, '', 'speaker'));
         any = true;
-        previousRenderedKey = key;
         continue;
       }
 
       if(key.includes('invocation') || key.includes('opening prayer') || key.includes('closing prayer') || key.includes('benediction') || key.includes('closing')){
         container.appendChild(createRow(item, name, '', 'prayer'));
         any = true;
-        previousRenderedKey = key;
         continue;
       }
 
@@ -1432,7 +1435,6 @@ async function run(){
         if(!isTestimony){
           container.appendChild(createRow('Musical Number', name, extra, 'music'));
           any = true;
-          previousRenderedKey = key;
         }
         continue;
       }
@@ -1440,7 +1442,6 @@ async function run(){
       // fallback generic
       container.appendChild(createRow(item, name, extra));
       any = true;
-      previousRenderedKey = key;
     }
 
     // If meeting type is neither sacrament nor testimony -> show centered placeholder with meeting-type text
@@ -1503,7 +1504,7 @@ async function run(){
     // Now render header and conference events AFTER the program content has been generated.
     renderHeaderFromAdmin(adminMap, admRows);
 
-    renderAnnouncements(annRows || admRows);
+    renderAnnouncements(annRows, annText !== null);
 
     // render Activities & Events from Calendar tab
     renderActivities(calRows || []);
@@ -1644,7 +1645,25 @@ const paths = {
   bell: 'M3 18h18q-3-3-3-8a6 6 0 0 0-12 0q0 5-3 8M10 21q2 2 4 0M12 2v2',
   calendar: 'M3 5h18v16H3zM3 10h18M8 3v4M16 3v4',
 };
+const illustrations = {
+  'tab-book': '<svg class="illustration" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15"/></svg>',
+  'tab-calendar': '<svg class="illustration" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 2v5m11-5v5M3 10h18M5 4.5h14q2 0 2 2v13q0 2-2 2H5q-2 0-2-2v-13q0-2 2-2ZM7 14h.1m4.9 0h.1m4.9 0h.1M7 18h.1m4.9 0h.1"/></svg>',
+  'tab-chapel': '<svg class="illustration" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M2 21h20M3 21V12l6-4m6 0 6 4v9M8 21V10l4-3.5 4 3.5v11M10 8V5l2-4 2 4v3m-3.7 13v-5.5a1.7 1.7 0 1 1 3.4 0V21"/></svg>',
+  'down': '<svg class="illustration" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m5 9 7 7 7-7"/></svg>',
+  'lectern': '<svg class="illustration" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h20l-2.5 5h-15L2 8ZM7 13l1 8m9-8-1 8M5 21h14M7 8q-.5-5 5-5m0 0h2"/></svg>',
+  'hymn': '<svg class="illustration" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17V5l12-2.5V15M9 9l12-2.5M9 17.5c0 2-2.1 3.5-4.3 3.5S1 19.8 1 18s2.1-3.5 4.3-3.5S9 15.5 9 17.5Zm12-2.7c0 2-2.1 3.5-4.3 3.5S13 17.1 13 15.3s2.1-3.5 4.3-3.5 3.7 1 3.7 3Z"/></svg>',
+  'next': '<svg class="illustration" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg>',
+  'call': '<svg class="illustration" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m7 3 2.2 4.8q.4.8-.2 1.4L7.4 11q1.9 4 5.6 5.6l1.8-1.6q.6-.6 1.4-.2L21 17q1 .5.7 1.5Q21 22 18 22C10 22 2 14 2 6q0-3 3.5-3.7Q6.5 2 7 3Z"/></svg>',
+  'location': '<svg class="illustration" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22Q4 14 4 9a8 8 0 0 1 16 0q0 5-8 13ZM15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z"/></svg>',
+  'prayer': '<svg class="illustration" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l2.5-3.1c.5-.7.9-1.5 1.2-2.3L9.4 3q.7-2.1 2.6-.4v12L9.5 19 7 21.5 2 18l.9-1.1ZM12 2.6Q13.9.9 14.6 3l2.7 8.6q.3 1.2 1.2 2.3L22 18l-5 3.5-2.5-2.5-2.5-4.4M3.8 16l5 3.8M20.2 16l-5 3.8M9.5 12.5l.7-3.5q.3-1.3 1.8-.7 1.5-.6 1.8.7l.7 3.5"/></svg>',
+  'find': '<svg class="illustration" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM15.5 15.5 22 22"/></svg>',
+  'sprig': '<svg class="illustration" viewBox="0 0 52 30" aria-hidden="true" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.25" d="M2 25Q22 21 41 8"/><path d="M10 23Q6 13 15 8q1 9-5 15Zm9-3Q17 9 26 5q-1 11-7 15Zm11-6Q29 4 37 1q0 8-7 13Zm7-3Q40 2 51 4q-6 7-14 7Zm-10 5q9-5 17 1-10 6-17-1Zm-12 5q9-3 16 4-9 3-16-4Z"/></svg>',
+  'flourish': '<svg class="illustration" viewBox="0 0 36 36" aria-hidden="true" fill="currentColor"><path d="M18 0c1 14 2.5 16 15.5 18C20 19.5 19.5 22 18 36 16.5 22 16 20 2.5 18 15 16 17 14 18 0Z"/><path d="M8 7l6 5-1 1zm20 0-6 5 1 1zM8 29l6-5-1-1zm20 0-6-5 1-1Z"/></svg>',
+  'users': '<svg class="illustration" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M15 20v-1.5q0-5-6.5-5T2 18.5V20M12 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0ZM16 4a3.5 3.5 0 0 1 0 7m1 3q5 .4 5 5v1"/></svg>',
+  'ward-mark': '<svg class="illustration" viewBox="0 0 52 52" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1"> <path d="M26 25Q19 18 6 18V38Q17 37 26 44Q35 37 46 38V18Q33 18 26 25V44M2 22v20q12-1 22 5h4q10-6 22-5V22"/> <path d="M26 1Q27 11 35 12 27 13 26 22 25 13 17 12 25 11 26 1" fill="#b4893f" stroke="#b4893f" stroke-width="1"/><path d="m17 4 3 3m15-3-3 3" stroke="#b4893f" stroke-width="1.5"/> </svg>',
+};
 const icon = (k) =>
+  illustrations[k] ||
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path ' +
   (k === 'star' ? 'fill="currentColor" stroke="none" ' : '') +
   'd="' +
@@ -1688,6 +1707,18 @@ $('#size').onclick = () => {
     $('#content').appendChild(button);
   });
 };
+const desktop = matchMedia('(min-width: 800px)');
+function syncParticipants() {
+  const button = $('#team');
+  $('#roles').hidden = button.hidden ||
+    (!desktop.matches && button.getAttribute('aria-expanded') !== 'true');
+}
+$('#team').onclick = function () {
+  this.setAttribute('aria-expanded', String(this.getAttribute('aria-expanded') !== 'true'));
+  syncParticipants();
+};
+desktop.addEventListener('change', syncParticipants);
+
 // The masthead can grow with the reader's font preference.
 const mast = $('header.mast');
 const measure = () =>
@@ -1798,8 +1829,7 @@ document.querySelectorAll('#ward details').forEach(
         highlight(d.open ? d.id : $('#ward details[open]')?.id);
     }),
 );
-$('a.brand').onclick = (e) => {
-  e.preventDefault();
+$('#cover').onclick = () => {
   switchView('program', true);
 };
 $('#shareDrawer').onclick = () => dismiss(showShare);
@@ -1822,22 +1852,21 @@ function external(url, text, className = '') {
 function createRow(label, name, extra, kind, url, number) {
   const row = url ? external(url, '', 'row') : node('div', 'row');
   const art = {
-    music: 'music',
-    speaker: 'talk',
-    prayer: 'book',
+    music: 'hymn',
+    speaker: 'lectern',
+    prayer: 'prayer',
     special: 'star',
-    testimony: 'people',
+    testimony: 'users',
   };
   const badge = node('span', 'icon');
-  badge.innerHTML = icon(art[kind] || 'page');
+  badge.innerHTML = icon(art[kind] || (/business/i.test(label) ? 'lectern' : 'page'));
   const body = node('div');
-  const heading = node('small', '', label);
-  if (number) heading.append(node('strong', '', '#' + number));
-  if (label) body.append(heading);
+  if (label) body.append(node('small', '', label));
   body.append(name);
   if (extra) body.append(node('small', 'source', extra));
   row.append(badge, body);
-  if (url) row.insertAdjacentHTML('beforeend', icon('chev'));
+  if (number) row.append(node('strong', 'hymnNumber', '#' + number));
+  if (url) row.insertAdjacentHTML('beforeend', icon('next'));
   return row;
 }
 
@@ -1849,10 +1878,6 @@ function createSingleLineRow(text, kind) {
   return createRow('', text, '', kind);
 }
 
-function createLineDivider() {
-  return node('hr', 'break');
-}
-
 function createDivider(label) {
   const panel = node('div', 'sacrament');
   const wheat = node('div', 'orn');
@@ -1861,13 +1886,21 @@ function createDivider(label) {
   return panel;
 }
 
-function renderAnnouncements(rows) {
+function renderAnnouncements(rows, dedicated = true) {
   const list = $('#announcements div');
   list.replaceChildren();
-  for (const { text, url } of parseAnnouncements(rows)) {
+  const notices = parseAnnouncements(rows, dedicated);
+  for (const [index, { text, url }] of notices.entries()) {
+    const href = normalizeHref(url);
+    const next = notices[index + 1];
+    if (next && isAudienceLabel(text) && !isAudienceLabel(next.text)) {
+      const label = node('h3', 'audience');
+      label.append(href ? external(href, text) : text);
+      list.append(label);
+      continue;
+    }
     const article = node('article', 'notice');
     article.append(node('p', '', text));
-    const href = normalizeHref(url);
     if (href) article.append(external(href, 'Learn more'));
     list.append(article);
   }
@@ -1882,32 +1915,42 @@ function calendarDate(raw) {
 }
 
 function createActivityCard(ev) {
-  const card = node('article', 'event');
+  const range = formatEventDateRange(ev.start, ev.end, ev.allDay);
+  const start = calendarDate(ev.start);
+  const date = isNaN(start) ? calendarDate(ev.end) : start;
+  const dated = !isNaN(date);
+  const hasRange = !isNaN(start) && !isNaN(calendarDate(ev.end)) && ev.start !== ev.end;
+  const expandable = !!(ev.location || ev.description || ev.url || hasRange);
+  const card = node(expandable ? 'details' : 'article', 'event');
   card.dataset.kind = ev.calendarType;
   card.classList.toggle('is-ward', /\bward\b/i.test(ev.calendarType ?? ''));
-  const head = node('div', 'eventHead');
-  const date = calendarDate(ev.start || ev.end);
-  if (!isNaN(date)) {
-    const stamp = node('div', 'stamp');
-    stamp.setAttribute('aria-hidden', 'true');
+  const head = node(expandable ? 'summary' : 'div', 'eventHead');
+  if (dated) {
+    const stamp = node('span', 'stamp');
+    if (!expandable) stamp.setAttribute('aria-hidden', 'true');
     stamp.append(
       node('b', '', date.toLocaleString(undefined, { month: 'short' })),
       String(date.getDate()),
     );
     head.append(stamp);
   }
-  const title = node('div');
+  const title = node('span', 'eventCopy');
+  const weekday = dated && date.toLocaleDateString(undefined, { weekday: 'short' });
+  const time = ev.allDay ? 'All day' : dated && date.toLocaleTimeString(undefined, {
+    hour: 'numeric', minute: '2-digit',
+  });
+  const meta = expandable && dated ? weekday + ' · ' + time : range;
   title.append(
     node('span', 'kind', ev.calendarType),
-    node('h3', '', ev.title || 'Event'),
+    node('span', 'eventName', ev.title || 'Event'),
+    node('span', 'eventMeta', meta),
   );
   head.append(title);
+  card.append(head);
+  if (!expandable) return card;
+  head.insertAdjacentHTML('beforeend', icon('down'));
   const body = node('div', 'eventBody');
-  const when = node(
-    'div',
-    'line',
-    formatEventDateRange(ev.start, ev.end, ev.allDay),
-  );
+  const when = node('div', 'line', range);
   when.insertAdjacentHTML('afterbegin', icon('clock'));
   body.append(when);
   if (ev.location) {
@@ -1917,7 +1960,7 @@ function createActivityCard(ev) {
       ev.location,
       'line',
     );
-    map.insertAdjacentHTML('afterbegin', icon('pin'));
+    map.insertAdjacentHTML('afterbegin', icon('location'));
     body.append(map);
   }
   if (ev.description) {
@@ -1940,7 +1983,7 @@ function createActivityCard(ev) {
     }
   }
   if (ev.url) body.append(external(ev.url, 'View event details'));
-  card.append(head, body);
+  card.append(body);
   return card;
 }
 
@@ -1988,8 +2031,25 @@ function renderActivities(rows) {
 }
 
 function normalizeTel(value) {
-  const tel = value.replace(/[ ().-]/g, '');
-  return /^\+?\d{7,15}$/.test(tel) ? tel : '';
+  // Strip formatting only. Extensions and multiple destinations stay plain text.
+  const compact = value.trim().replace(/[ .\u00a0\u202f–‑-]/g, '');
+  // Parentheses may delimit an area code, but a trunk marker or trailing
+  // extension cannot safely be joined to the destination.
+  if (/[()]/.test(compact) &&
+      !/^(?:1|\+[1-9]\d{0,2})?\([1-9]\d{0,4}\)\d+$/.test(compact)) return '';
+  const tel = compact.replace(/[()]/g, '');
+  if (!/^\+?\d{7,15}$/.test(tel) || /^\+?([0-9])\1+$/.test(tel)) return '';
+
+  // Both NANP area and exchange codes begin with 2–9. Never drop the
+  // leading digit of a ten-digit value to make it look like a country code.
+  if (/^(?:\+?1)?\d{10}$/.test(tel)) {
+    const national = tel.length === 10 ? tel : tel.slice(-10);
+    if (!/^[2-9]\d{2}[2-9]\d{6}$/.test(national) || /^(\d)\1+$/.test(national)) return '';
+    return '+1' + national;
+  }
+  if (tel.startsWith('+')) return /^\+[2-9]/.test(tel) ? tel : '';
+  // Retain other supported local dialing formats without inventing a prefix.
+  return tel;
 }
 
 function contactElement(value) {
@@ -2006,16 +2066,17 @@ function updateAppointmentsInfoBox(exec) {
   const container = $('#appointment');
   container.replaceChildren();
   if (!exec?.contact) return;
-  const row = contactElement(exec.contact);
-  row.className = 'appointment';
-  const info = node('span');
-  const line = node('span', 'contactLine', exec.name);
-  line.append(node('span', row.href ? 'number' : '', exec.contact));
-  info.append(node('strong', '', 'Bishop appointments'), line);
-  row.replaceChildren(info);
-  if (normalizeTel(exec.contact))
-    row.insertAdjacentHTML('beforeend', icon('phone'));
-  container.append(row);
+  const contact = contactElement(exec.contact);
+  if (!contact.href) return;
+  const panel = node('details', 'appointment');
+  const summary = node('summary', '', 'Appointments with the bishop');
+  summary.insertAdjacentHTML('afterbegin', icon('tab-calendar'));
+  summary.insertAdjacentHTML('beforeend', icon('down'));
+  contact.className = 'number';
+  const line = node('div', 'contactLine', exec.name);
+  line.append(contact);
+  panel.append(summary, line);
+  container.append(panel);
 }
 
 let leadershipGroups = [];
@@ -2128,12 +2189,12 @@ function contactRow([role, name, number]) {
   digits.textContent = number;
   if (phone)
     digits.setAttribute('aria-label', 'Call ' + name + ' at ' + number);
-  bio.append(calling, displayName, digits);
+  bio.append(displayName, calling);
   const actions = document.createElement('div');
   actions.className = 'actions';
   if (phone)
     for (const [method, label, art] of [
-      ['tel', 'Call', 'phone'],
+      ['tel', 'Call', 'call'],
       ['sms', 'Text', 'message'],
     ]) {
       const link = document.createElement('a');
@@ -2143,7 +2204,9 @@ function contactRow([role, name, number]) {
       link.innerHTML = icon(art);
       actions.append(link);
     }
-  item.append(bio, actions);
+  item.append(bio);
+  if (number) bio.append(digits);
+  if (phone) item.append(actions);
   return item;
 }
 function displayContacts() {
