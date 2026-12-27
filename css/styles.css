@@ -127,16 +127,50 @@ main > section {
   margin-inline: var(--pad);
 }
 .sectionBar {
-  display: flex;
-  align-items: center;
+  display: block;
   position: sticky;
   top: var(--mast);
-  padding-inline: var(--pad);
   background: var(--bar, #edf2eb);
-  gap: clamp(14px, 6vw, 32px);
   border-bottom: 1px solid var(--edge, #d6dfd5);
   box-shadow: 0 2px 5px #173b3007;
   z-index: 2;
+}
+#update-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#program-update {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  background: #f6eedc;
+  color: #554224;
+  border-top: 1px solid #dbcdad;
+  padding-inline: var(--pad);
+  font-size: .94rem;
+  line-height: 1.25;
+}
+#update-message {
+  flex: 1;
+  padding-block: .4em;
+}
+#apply-update {
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  padding-inline: .4rem;
+}
+#dismiss-update {
+  display: grid;
+  place-items: center;
+}
+#program-update :focus-visible {
+  outline-offset: -3px;
 }
 nav button {
   display: flex;
@@ -175,6 +209,7 @@ nav button[aria-pressed="true"]:after {
   background: var(--ink);
 }
 nav {
+  padding-inline: var(--pad);
   flex: auto;
   justify-content: space-between;
   column-gap: 8px;
@@ -477,20 +512,6 @@ summary:hover {
 #ward .sectionHeading {
   margin-bottom: 0;
 }
-#ward .learn {
-  display: flex;
-  align-items: center;
-  width: fit-content;
-  max-width: 100%;
-  min-height: 44px;
-  color: var(--forest);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-#ward .learn svg {
-  width: 0.85em;
-  height: 0.85em;
-}
 #ward details {
   padding: 6px 0;
 }
@@ -747,6 +768,44 @@ html:has(#drawer[open]) #menu i {
   object-fit: cover;
   object-position: 50% 42%;
   z-index: -2;
+}
+.hero .learn {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  max-width: calc(100% - 32px);
+  padding: .45em 1.05em;
+  border: 1.5px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  color: #fffef9;
+  font: 700 .9375rem/1.25 DM, sans-serif;
+  text-decoration: none;
+  text-shadow: 0 1px 3px #0009;
+  box-shadow: 0 1px 3px #0003;
+}
+/* Keep a soft shadow local to the link, including over lighter seasonal art. */
+.hero .learn::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -14px -16px;
+  pointer-events: none;
+  background: radial-gradient(ellipse closest-side, #09191885 0%, #09191880 57%, transparent 100%);
+}
+.hero .learn:hover {
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+.hero .learn:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 7px #102822;
 }
 .caption {
   position: relative;
@@ -1249,9 +1308,6 @@ main {
   nav button {
     font-size: min(1rem, 5vw);
   }
-  .sectionBar {
-    gap: clamp(14px, 6vw, 40px);
-  }
   .typeMark {
     font-size: min(1.28rem, 6.3vw);
   }
@@ -1490,9 +1546,6 @@ main {
   height: 20px;
 }
 @media (max-width: 360px) {
-  .sectionBar {
-    gap: 12px;
-  }
   .person {
     gap: 6px;
     padding-inline: 0;
