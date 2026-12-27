@@ -5,7 +5,7 @@ const cfgPath = './config.json';
 
 async function loadConfig(){
   try {
-    const r = await fetch(cfgPath);
+    const r = await fetch(cfgPath + '?_cb=' + Date.now(), { cache: 'no-store' });
     if(!r.ok) throw new Error(`Missing ${cfgPath}. Edit this file in your repository and add your Google Sheets settings.`);
     const cfg = await r.json();
     return cfg;
@@ -1300,8 +1300,7 @@ async function run(){
       }
     });
 
-    const admRows = parseCSVtoRows(admText);
-    const agRows = parseCSVtoRows(agText);
+    const program = prepareProgram(admText, agText);
     const leadRows = leadText ? parseCSVtoRows(leadText) : null;
     // Only the legacy Administrative section ends at the first empty row.
     const annRows = annText === null
@@ -1309,6 +1308,32 @@ async function run(){
       : parseCSVtoRows(annText);
     const calRows  = calText  ? parseCSVtoRows(calText)  : null;
 
+    const saved = readPosition();
+    installProgram(program);
+    renderLeadership(leadRows || []);
+    updateAppointmentsInfoBox(findExecutiveSecretaryFromRows(leadRows));
+    renderAnnouncements(annRows, annText !== null);
+
+    renderActivities(calRows || []);
+    restoreView(saved, program);
+    watchMeeting(program, adminCsvUrl, agendaCsvUrl);
+
+    clearError();
+
+    hideLoadFailurePrompt();
+
+  } catch(err){
+    console.error('[app] error', err);
+    showError('Failed to fetch sheets: ' + err.message);
+    showLoadFailurePrompt('The page was unable to finish loading. Please refresh and try again.');
+  }
+}
+
+
+// Build detached rows with exactly the same visibility and hymn rules as the live view.
+function prepareProgram(admText, agText) {
+    const admRows = parseCSVtoRows(admText);
+    const agRows = parseCSVtoRows(agText);
     // build admin map
     const adminMap = {};
     for(let i=0;i<admRows.length;i++){
@@ -1318,13 +1343,8 @@ async function run(){
       adminMap[(r[0]||'').toString().trim().toLowerCase()] = (r[1]||'').toString().trim();
     }
 
-    // Seasonal theme is keyed to the sheet's upcoming Sunday date, not the system clock.
-    applySeasonalThemeFromAdminDate(adminMap);
-
     // parse and render agenda rows in order
-    const container = $('#program-content');
-    container.innerHTML = '';
-    let any = false;
+    const container = document.createDocumentFragment();
 
     const meetingType = normalizeItemKey(adminMap['meeting type']);
     const isSpecialMeeting = meetingType === 'special meeting';
@@ -1332,7 +1352,7 @@ async function run(){
     const isTestimony = meetingType.includes('testimony');
     const isSacrament = meetingType.includes('sacrament') || meetingType === '' || meetingType === 'sacrament meeting' || isSpecialMeeting;
 
-    $('#order').hidden = !isSacrament && !isTestimony;
+    const ordinary = isSacrament || isTestimony;
     let suppressSpecialMeetingMiddleSection = false;
     for (let i = 0; i < agRows.length; i++) {
       const r = agRows[i];
@@ -1365,20 +1385,17 @@ async function run(){
       if(itemKey.includes('administration of the sacrament')){
         if(isSacrament || isTestimony){
           container.appendChild(createDivider(item));
-          any = true;
 
           if(isSpecialMeeting){
             const specialMeetingLabel = (specialMeetingTitle || '').toString().trim();
             if(specialMeetingLabel){
               container.appendChild(createSingleLineRow(specialMeetingLabel, 'special'));
-              any = true;
             }
             suppressSpecialMeetingMiddleSection = true;
           }
         }
         if(isTestimony){
           container.appendChild(createSingleLineRow('Testimonies of the Congregation', 'testimony'));
-          any = true;
         }
         continue;
       }
@@ -1407,7 +1424,6 @@ async function run(){
         const parsedHymn = parseHymnName(name);
         if(!parsedHymn){
           container.appendChild(createRow(item, name, extra, 'music'));
-          any = true;
           continue;
         }
 
@@ -1415,37 +1431,48 @@ async function run(){
         const hymnTitle = parsedHymn.hymnTitle;
         const hymnUrl = getHymnUrl(hymnTitle, hymnNumber, extra, slugOverride);
         container.appendChild(createHymnCard(hymnTitle, hymnNumber, item, hymnUrl, extra));
-        any = true;
         continue;
       }
 
       if(key.startsWith('speaker') || key === 'testimony' || key.includes('testimon')){
         container.appendChild(createRow('Speaker', name, '', 'speaker'));
-        any = true;
         continue;
       }
 
       if(key.includes('invocation') || key.includes('opening prayer') || key.includes('closing prayer') || key.includes('benediction') || key.includes('closing')){
         container.appendChild(createRow(item, name, '', 'prayer'));
-        any = true;
         continue;
       }
 
       if(key.includes('musical')){
         if(!isTestimony){
           container.appendChild(createRow('Musical Number', name, extra, 'music'));
-          any = true;
         }
         continue;
       }
 
       // fallback generic
       container.appendChild(createRow(item, name, extra));
-      any = true;
     }
 
+    const date = parseAdminDateToDateOnly(adminMap['upcoming sunday date'] || adminMap['upcoming sunday']);
+    const time = adminMap['meeting time'] || '';
+    const start = meetingStart(date, time);
+    const fields = ['ward', 'stake', 'meeting type', 'presiding', 'conducting', 'chorister', 'organist'];
+    const signature = JSON.stringify([
+      date?.getTime(), start ?? time, ...fields.map(key => adminMap[key] || ''),
+      ...Array.from(container.children, row => [row.innerHTML, row.getAttribute('href')]),
+    ]).replace(/\s+/g, ' ');
+    return { adminMap, admRows, container, ordinary, start, signature };
+}
+
+function installProgram({ adminMap, admRows, container: rows, ordinary }) {
+    applySeasonalThemeFromAdminDate(adminMap);
+    $('#order').hidden = !ordinary;
+    const container = $('#program-content');
+    container.replaceChildren(rows);
     // If meeting type is neither sacrament nor testimony -> show centered placeholder with meeting-type text
-    if(!isSacrament && !isTestimony){
+    if(!ordinary){
       const pc = document.getElementById('program-content');
       if(pc){
         // If it's a Stake Conference, render the title + events in a single wrapper inside the program card
@@ -1478,47 +1505,250 @@ async function run(){
     
           // append wrapper to program content (so title sits above the cards, both inside the same card)
           pc.appendChild(stakeWrapper);
-          any = true;
         } else if ((adminMap['meeting type'] || '').toString().toLowerCase().includes('general conference')) {
           // General Conference content is rendered by renderGeneralConference().
           // Suppress the fallback placeholder so "General Conference" does not appear twice.
           pc.innerHTML = '';
-          any = true;
         } else {
           // generic non-sacrament non-testimony placeholder (unchanged)
           pc.innerHTML = `<div class="meeting-placeholder"><div class="placeholder-text">${escapeHtml(adminMap['meeting type'])}</div></div>`;
-          any = true;
         }
       }
     }
 
-    if(!any){
+    if(ordinary && !container.childElementCount){
       container.innerHTML = '<div class="placeholder"><p class="muted">No agenda items found in Agenda sheet.</p></div>';
     }
 
-    // Leadership
-
-    renderLeadership(leadRows || []);
-    updateAppointmentsInfoBox(findExecutiveSecretaryFromRows(leadRows));
-    
-    // Now render header and conference events AFTER the program content has been generated.
     renderHeaderFromAdmin(adminMap, admRows);
+}
 
-    renderAnnouncements(annRows, annText !== null);
+// Local wall time, consistent with the existing date-only meeting display.
+function meetingStart(date, time) {
+  const match = time.match(/^(\d{1,2})(?::([0-5]\d)(?::([0-5]\d))?)?\s*(?:([ap])\.?m\.?)?$/i);
+  if (!date || !match) return null;
+  const [, h, m, s, suffix] = match;
+  if (suffix ? (+h < 1 || +h > 12) : (+h > 23 || m == null)) return null;
+  const hour = suffix ? +h % 12 + (/p/i.test(suffix) ? 12 : 0) : +h;
+  const start = new Date(date);
+  return start.setHours(hour, +m || 0, +s || 0, 0);
+}
 
-    // render Activities & Events from Calendar tab
-    renderActivities(calRows || []);
-    
+// A small non-sensitive comparison marker for this history entry. Live
+// comparisons use the complete normalized program, never this short marker.
+function marker(text) {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) n = Math.imul(31, n) + text.charCodeAt(i) | 0;
+  return n.toString(36);
+}
 
-    clearError();
+const positionKey = 'wardReadingPosition';
+let displayedVersion;
+const reloadKey = positionKey + ':' + location.pathname + location.search;
+function readPosition() {
+  // A navigation can snapshot history.state before pagehide fires. Use the
+  // tab's last position only for a true reload, never for a new visit.
+  try {
+    if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {
+      const raw = sessionStorage.getItem(reloadKey);
+      if (raw) return JSON.parse(raw);
+    }
+  } catch {}
+  try { return history.state?.[positionKey]; } catch { return null; }
+}
 
-    hideLoadFailurePrompt();
-
-  } catch(err){
-    console.error('[app] error', err);
-    showError('Failed to fetch sheets: ' + err.message);
-    showLoadFailurePrompt('The page was unable to finish loading. Please refresh and try again.');
+function initPosition() {
+  if ('scrollRestoration' in history && readPosition()) history.scrollRestoration = 'manual';
+  function remember() {
+    if (!displayedVersion) return;
+    const state = {
+      view: current, version: displayedVersion, ...readingPlace(),
+      participants: $('#team').getAttribute('aria-expanded') === 'true',
+      disclosures: Array.from(document.querySelectorAll('#ward details[open]'), d => d.id || 'appointment'),
+      filters: Array.from(document.querySelectorAll('.filters button[aria-pressed=true]'))
+        .filter(b => b.previousElementSibling).map(b => marker(b.textContent)),
+      cards: Array.from(document.querySelectorAll('#cards details[open]'), el => el.dataset.key),
+    };
+    try { sessionStorage.setItem(reloadKey, JSON.stringify(state)); } catch {}
+    try { history.replaceState({ ...history.state, [positionKey]: state }, ''); } catch {}
   }
+  window.addEventListener('pagehide', remember);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) remember(); });
+}
+
+// Identify the first readable item below the sticky controls. Fall back to
+// the same role when a title changes, then to the original scroll offset.
+function visibleItems() {
+  const selector = {
+    program: '#program-content > .row, #program-content > .sacrament',
+    events: '#cards .event',
+    ward: '#ward details > summary, #ward .notice, #ward .person',
+  }[current];
+  return Array.from(document.querySelectorAll(selector)).filter(el => el.getClientRects().length);
+}
+function itemKey(el) {
+  return el.dataset.key || marker(el.textContent);
+}
+function itemRole(el) {
+  return el.querySelector('small')?.textContent || el.className;
+}
+function readingPlace() {
+  const place = { y: window.scrollY };
+  const bar = $('.sectionBar').getBoundingClientRect();
+  if (!place.y || bar.top > (desktop.matches ? 1 : mast.offsetHeight + 1)) return place;
+  const items = visibleItems();
+  const index = items.findIndex(el => el.getBoundingClientRect().bottom > bar.bottom + 2);
+  if (index < 0) return place;
+  const el = items[index];
+  const offset = el.getBoundingClientRect().top - bar.bottom;
+  if (offset > 36) return place;
+  return { ...place, index, offset, key: itemKey(el), role: marker(itemRole(el)) };
+}
+function returnToPlace(place, changed) {
+  window.scrollTo(0, place.y);
+  if (place.index == null) return;
+  const items = visibleItems();
+  let el = items[place.index];
+  if (changed && (!el || itemKey(el) !== place.key)) {
+    const nearby = items.map((node, i) => ({ node, distance: Math.abs(i - place.index) }))
+      .sort((a, b) => a.distance - b.distance);
+    el = nearby.find(x => itemKey(x.node) === place.key)?.node ||
+         nearby.find(x => marker(itemRole(x.node)) === place.role)?.node;
+  }
+  if (!el) return;
+  const top = $('.sectionBar').getBoundingClientRect().bottom;
+  const rect = el.getBoundingClientRect();
+  const offset = Math.max(place.offset, 1 - rect.height);
+  window.scrollBy(0, rect.top - top - offset);
+}
+
+function restoreView(saved, program) {
+  displayedVersion = marker(program.signature);
+  if (!saved || !['program', 'events', 'ward'].includes(saved.view)) return;
+  // Reload already fetched every sheet. Do not ask for a second refresh.
+  const changed = saved.version !== displayedVersion || saved.view !== 'program';
+  switchView(saved.view);
+  $('#team').setAttribute('aria-expanded', String(saved.participants));
+  syncParticipants();
+  for (const panel of document.querySelectorAll('#ward details'))
+    panel.open = saved.disclosures.includes(panel.id || 'appointment');
+  for (const button of document.querySelectorAll('.filters button:not(:first-child)'))
+    if (saved.filters.includes(marker(button.textContent))) button.click();
+  for (const card of document.querySelectorAll('#cards details'))
+    card.open = saved.cards.includes(card.dataset.key);
+  measure();
+  returnToPlace(saved, changed);
+  const y = window.scrollY;
+  document.fonts.ready.then(() => {
+    if (current === saved.view && Math.abs(window.scrollY - y) < 2) {
+      measure();
+      returnToPlace(saved, changed);
+    }
+  });
+}
+
+function watchMeeting(initial, adminUrl, agendaUrl) {
+  const notice = $('#program-update');
+  const message = $('#update-message');
+  const apply = $('#apply-update');
+  const status = $('#update-status');
+  // The initial load uses the agenda live region. Announce subsequent changes
+  // concisely, without having a screen reader recite the entire new agenda.
+  $('#program-content').setAttribute('aria-live', 'off');
+  let baseline = initial, pending, dismissed, timer, busy = false, failures = 0;
+  let refreshRequested = false;
+  const minute = 60000;
+  function show(text = '') {
+    if (message.textContent === text) return;
+    const place = readingPlace();
+    const hadFocus = notice.contains(document.activeElement);
+    notice.hidden = !text;
+    message.textContent = text;
+    status.textContent = text === 'Program updated' ? 'Program updated. Refresh available.' : text;
+    if (hadFocus && !text)
+      $('nav [aria-pressed="true"]').focus({ preventScroll: true });
+    returnToPlace(place, false);
+  }
+
+  function schedule(resume = false) {
+    clearTimeout(timer);
+    if (busy || document.hidden || !navigator.onLine || !baseline.ordinary || baseline.start == null) return;
+    const remaining = baseline.start - Date.now();
+    if (remaining <= -90 * minute) return;
+    if (remaining > 30 * minute) {
+      timer = setTimeout(() => schedule(true), Math.min(remaining - 30 * minute, 86400000));
+      return;
+    }
+    const delay = resume ? 0 : minute * 2 ** Math.min(failures, 2) * (0.92 + Math.random() * 0.16);
+    timer = setTimeout(() => check(false), delay);
+  }
+
+  async function check(manual) {
+    if (busy) {
+      if (manual && !apply.hasAttribute('aria-busy')) refreshRequested = true;
+      return;
+    }
+    if (!manual && (document.hidden || !navigator.onLine || Date.now() < baseline.start - 30 * minute ||
+                    Date.now() >= baseline.start + 90 * minute)) return;
+    clearTimeout(timer);
+    busy = true;
+    if (manual) {
+      apply.setAttribute('aria-busy', 'true');
+      show('Refreshing…');
+    }
+    try {
+      const results = await Promise.allSettled([
+        fetchCsvText(adminUrl, 'Admin', { retries: 0 }),
+        fetchCsvText(agendaUrl, 'Agenda', { retries: 0 }),
+      ]);
+      if (results.some(r => r.status === 'rejected')) throw new Error('Incomplete update');
+      const next = prepareProgram(results[0].value, results[1].value);
+      if (next.start == null || !next.container.childElementCount ||
+          (!next.adminMap.ward && baseline.adminMap.ward))
+        throw new Error('Incomplete program');
+      failures = 0;
+      if (!manual && document.hidden) return;
+      if (manual) {
+        const place = readingPlace();
+        if (next.signature !== baseline.signature) installProgram(next);
+        baseline = next;
+        displayedVersion = marker(next.signature);
+        pending = dismissed = null;
+        show();
+        status.textContent = 'Program refreshed.';
+        measure();
+        returnToPlace(place, true);
+      } else if (next.signature === baseline.signature) {
+        pending = null;
+        show();
+      } else {
+        pending = next.signature;
+        show(pending === dismissed ? '' : 'Program updated');
+      }
+    } catch {
+      failures++;
+      if (manual && !notice.hidden) show('Couldn’t update. Try again.');
+    } finally {
+      apply.removeAttribute('aria-busy');
+      busy = false;
+      if (refreshRequested) {
+        refreshRequested = false;
+        check(true);
+      } else schedule();
+    }
+  }
+  apply.onclick = () => check(true);
+  $('#dismiss-update').onclick = () => {
+    refreshRequested = false;
+    dismissed = pending;
+    show();
+  };
+  document.addEventListener('visibilitychange', () => schedule(true));
+  window.addEventListener('online', () => schedule(true));
+  window.addEventListener('offline', () => schedule());
+  window.addEventListener('pagehide', () => clearTimeout(timer));
+  window.addEventListener('pageshow', event => { if (event.persisted) schedule(true); });
+  schedule();
 }
 
 
@@ -1923,6 +2153,7 @@ function createActivityCard(ev) {
   const expandable = !!(ev.location || ev.description || ev.url || hasRange);
   const card = node(expandable ? 'details' : 'article', 'event');
   card.dataset.kind = ev.calendarType;
+  card.dataset.key = marker(JSON.stringify([ev.eventId || ev.title, ev.start, ev.calendarType]));
   card.classList.toggle('is-ward', /\bward\b/i.test(ev.calendarType ?? ''));
   const head = node(expandable ? 'summary' : 'div', 'eventHead');
   if (dated) {
@@ -2242,4 +2473,5 @@ displayContacts();
 
 initPwaInstall();
 initLoadFailurePrompt();
+initPosition();
 run();
