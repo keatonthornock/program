@@ -25,11 +25,14 @@ function sleep(ms){
 
 // Fetch CSV with timeout + small retry budget to reduce transient first-load failures.
 // Uses no-store and a cache-busting param per attempt to avoid stale cached responses.
-async function fetchCsvText(url, label, { timeoutMs = 8000, retries = 2 } = {}){
+async function fetchCsvText(url, label, { timeoutMs = 8000, retries = 2, signal } = {}){
   let lastErr = null;
   for(let attempt = 0; attempt <= retries; attempt++){
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const cancel = () => controller.abort();
+    if (signal?.aborted) throw signal.reason;
+    signal?.addEventListener('abort', cancel, { once: true });
+    const timeoutId = setTimeout(cancel, timeoutMs);
     try {
       const u = new URL(url, window.location.href);
       u.searchParams.set('_cb', `${Date.now()}-${attempt}`);
@@ -45,14 +48,16 @@ async function fetchCsvText(url, label, { timeoutMs = 8000, retries = 2 } = {}){
         throw new Error(`${label} sheet returned HTML instead of CSV`);
       }
 
-      clearTimeout(timeoutId);
       return text;
     } catch(err){
-      clearTimeout(timeoutId);
+      if (signal?.aborted) throw err;
       lastErr = err;
       const isLastAttempt = attempt >= retries;
       if(isLastAttempt) break;
       await sleep(300 * (attempt + 1));
+    } finally {
+      clearTimeout(timeoutId);
+      signal?.removeEventListener('abort', cancel);
     }
   }
 
@@ -1242,6 +1247,7 @@ function renderHeaderFromAdmin(map, admRows){
 
 /* ---------- main run flow ---------- */
 async function run(){
+  const lifecycle = meetingLifecycle();
   clearError();
   hideLoadFailurePrompt();
   let config;
@@ -1312,7 +1318,7 @@ async function run(){
 
     renderActivities(program.events);
     restoreView(saved, program);
-    watchMeeting(program, adminCsvUrl, agendaCsvUrl, updates);
+    watchMeeting(program, adminCsvUrl, agendaCsvUrl, updates, lifecycle);
 
     clearError();
 
@@ -1671,7 +1677,44 @@ function prepareUpdates(program, adminText, annText, calText) {
   program.eventKey = JSON.stringify(program.events.map(({ lastSynced, eventId, ...visible }) => visible));
 }
 
-function watchMeeting(initial, adminUrl, agendaUrl, updates) {
+// Listen before the first request. During startup, coalesce real returns
+// without treating the initial focus or pageshow as a second launch.
+function meetingLifecycle() {
+  let watcher;
+  let paused = document.hidden || !navigator.onLine;
+  let away = paused, returned = false;
+  function pause() {
+    paused = away = true;
+    watcher?.pause();
+  }
+  function wake() {
+    if (document.hidden || !navigator.onLine) return;
+    if (away) returned = true;
+    paused = away = false;
+    watcher?.wake();
+  }
+  document.addEventListener('visibilitychange', () => document.hidden ? pause() : wake());
+  // A real departure can occur within the wake burst, even without pagehide.
+  // Keep the visible timer running while the window is merely unfocused.
+  window.addEventListener('blur', () => { away = true; watcher?.blur(); });
+  window.addEventListener('focus', wake);
+  window.addEventListener('online', wake);
+  window.addEventListener('offline', pause);
+  window.addEventListener('pagehide', pause);
+  window.addEventListener('pageshow', event => { if (event.persisted || paused) wake(); });
+  document.addEventListener('resume', wake);
+
+  return {
+    connect(handlers) {
+      watcher = handlers;
+      if (paused) watcher.pause();
+      else if (returned) watcher.wake();
+      else watcher.schedule();
+    },
+  };
+}
+
+function watchMeeting(initial, adminUrl, agendaUrl, updates, lifecycle = meetingLifecycle()) {
   const notice = $('#program-update');
   const message = $('#update-message');
   const apply = $('#apply-update');
@@ -1680,7 +1723,10 @@ function watchMeeting(initial, adminUrl, agendaUrl, updates) {
   // concisely, without having a screen reader recite the entire new agenda.
   $('#program-content').setAttribute('aria-live', 'off');
   let baseline = initial, pending, dismissed, timer, busy = false, failures = 0;
-  let refreshRequested = false;
+  let refreshRequested = false, resumeRequested = false, paused = false;
+  let active, started = 0, lastWake = -Infinity, includeExtras = true;
+  // Keep pending secondary edits visible between full reads.
+  let latest = initial;
   const minute = 60000;
   function show(text = '') {
     if (message.textContent === text) return;
@@ -1694,17 +1740,44 @@ function watchMeeting(initial, adminUrl, agendaUrl, updates) {
     returnToPlace(place, false);
   }
 
-  function schedule(resume = false) {
+  function schedule(immediate = false) {
     clearTimeout(timer);
-    if (busy || document.hidden || !navigator.onLine || !baseline.ordinary || baseline.start == null) return;
+    if (busy || paused || document.hidden || !navigator.onLine || !baseline.ordinary || baseline.start == null) return;
     const remaining = baseline.start - Date.now();
     if (remaining <= -90 * minute) return;
     if (remaining > 30 * minute) {
-      timer = setTimeout(() => schedule(true), Math.min(remaining - 30 * minute, 86400000));
+      // Spread the simultaneous window opening over the first few seconds.
+      timer = setTimeout(() => schedule(true), Math.min(remaining - 30 * minute + Math.random() * 5000, 86400000));
       return;
     }
-    const delay = resume ? 0 : minute * 2 ** Math.min(failures, 2) * (0.92 + Math.random() * 0.16);
-    timer = setTimeout(() => check(false), delay);
+    // Start-to-start timing. A shorter first delay spreads visitors across a cycle.
+    const interval = started ? 28000 + Math.random() * 2000 : 5000 + Math.random() * 25000;
+    const elapsed = started ? Date.now() - started : 0;
+    const delay = failures ? minute * 2 ** Math.min(failures - 1, 2) * (.95 + Math.random() * .1)
+                           : Math.max(0, interval - elapsed);
+    timer = setTimeout(() => check(false), immediate ? 0 : delay);
+  }
+
+  function pause() {
+    paused = true;
+    lastWake = -Infinity;
+    clearTimeout(timer);
+    active?.abort();
+  }
+
+  function wake() {
+    if (document.hidden || !navigator.onLine) return;
+    paused = false;
+    // Focus, visibility and pageshow can all describe the same return.
+    const now = performance.now();
+    if (now - lastWake < 1000) return;
+    lastWake = now;
+    if (busy) {
+      resumeRequested = true;
+      return;
+    }
+    includeExtras = true;
+    schedule(true);
   }
 
   async function check(manual) {
@@ -1712,10 +1785,13 @@ function watchMeeting(initial, adminUrl, agendaUrl, updates) {
       if (manual && !apply.hasAttribute('aria-busy')) refreshRequested = true;
       return;
     }
-    if (!manual && (document.hidden || !navigator.onLine || Date.now() < baseline.start - 30 * minute ||
+    if (!manual && (paused || document.hidden || !navigator.onLine || Date.now() < baseline.start - 30 * minute ||
                     Date.now() >= baseline.start + 90 * minute)) return;
     clearTimeout(timer);
     busy = true;
+    started = Date.now();
+    const full = manual || includeExtras;
+    active = manual ? null : new AbortController();
     if (manual) {
       apply.setAttribute('aria-busy', 'true');
       show('Refreshing…');
@@ -1725,25 +1801,39 @@ function watchMeeting(initial, adminUrl, agendaUrl, updates) {
       const requests = new Map();
       function read(url, label) {
         if (!url) return null;
-        if (!requests.has(url)) requests.set(url, fetchCsvText(url, label, { retries: 0 }));
+        if (!requests.has(url)) requests.set(url, fetchCsvText(url, label, { retries: 0, signal: active?.signal }));
         return requests.get(url);
       }
       const [admin, agenda, announcements, calendar] = await Promise.allSettled([
         read(adminUrl, 'Admin'), read(agendaUrl, 'Agenda'),
-        read(updates?.announcementsCsvUrl, 'Announcements'),
-        read(updates?.calendarCsvUrl, 'Calendar'),
+        read(full && updates?.announcementsCsvUrl, 'Announcements'),
+        read(full && updates?.calendarCsvUrl, 'Calendar'),
       ]);
-      // A page already using Administrative fallback can keep using it during
-      // an outage. Never replace a working dedicated feed with fallback data.
-      if (admin.status === 'rejected' || agenda.status === 'rejected' ||
-          calendar.status === 'rejected' || (baseline.dedicated && announcements.status === 'rejected'))
+      if (active?.signal.aborted) return;
+      if (admin.status === 'rejected' || agenda.status === 'rejected')
         throw new Error('Incomplete update');
-      // A missing body is not a CSV revision. Header-only exports and explicit
-      // empty cells (including headerless announcements) can still clear a list.
-      if (announcements.value === '' || calendar.value === '')
-        throw new Error('Empty export');
       const next = prepareProgram(admin.value, agenda.value);
-      if (updates) prepareUpdates(next, admin.value, announcements.value, calendar.value);
+      if (updates) {
+        const keepNotices = updates.announcementsCsvUrl &&
+          (!full || announcements.value === '' || (latest.dedicated && announcements.status === 'rejected'));
+        const keepEvents = updates.calendarCsvUrl &&
+          (!full || calendar.value === '' || calendar.status === 'rejected');
+        // Never clear a working list on a failed or skipped optional read.
+        // A manual refresh must reconfirm any pending change before applying it.
+        if (manual && ((keepNotices && latest.noticeKey !== baseline.noticeKey) ||
+                       (keepEvents && latest.eventKey !== baseline.eventKey)))
+          throw new Error('Pending change unavailable');
+        prepareUpdates(next, admin.value, announcements.value, calendar.value);
+        if (keepNotices) {
+          next.dedicated = latest.dedicated;
+          next.notices = latest.notices;
+          next.noticeKey = latest.noticeKey;
+        }
+        if (keepEvents) {
+          next.events = latest.events;
+          next.eventKey = latest.eventKey;
+        }
+      }
       const programChanged = next.signature !== baseline.signature;
       const noticesChanged = next.noticeKey !== baseline.noticeKey;
       const eventsChanged = next.eventKey !== baseline.eventKey;
@@ -1751,7 +1841,9 @@ function watchMeeting(initial, adminUrl, agendaUrl, updates) {
           (!next.adminMap.ward && baseline.adminMap.ward))
         throw new Error('Incomplete program');
       failures = 0;
-      if (!manual && document.hidden) return;
+      if (!manual && (paused || document.hidden || !navigator.onLine)) return;
+      latest = next;
+      includeExtras = !full;
       if (manual) {
         const place = readingPlace();
         if (programChanged) installProgram(next);
@@ -1772,15 +1864,20 @@ function watchMeeting(initial, adminUrl, agendaUrl, updates) {
         show(pending === dismissed ? '' : 'Program updated');
       }
     } catch {
+      if (active?.signal.aborted) return;
       failures++;
       if (manual && !notice.hidden) show('Couldn’t update. Try again.');
     } finally {
       apply.removeAttribute('aria-busy');
+      active = null;
       busy = false;
+      const resume = resumeRequested;
+      resumeRequested = false;
+      if (resume) includeExtras = true;
       if (refreshRequested) {
         refreshRequested = false;
         check(true);
-      } else schedule();
+      } else schedule(resume);
     }
   }
   apply.onclick = () => check(true);
@@ -1789,12 +1886,7 @@ function watchMeeting(initial, adminUrl, agendaUrl, updates) {
     dismissed = pending;
     show();
   };
-  document.addEventListener('visibilitychange', () => schedule(true));
-  window.addEventListener('online', () => schedule(true));
-  window.addEventListener('offline', () => schedule());
-  window.addEventListener('pagehide', () => clearTimeout(timer));
-  window.addEventListener('pageshow', event => { if (event.persisted) schedule(true); });
-  schedule();
+  lifecycle.connect({ pause, wake, schedule, blur() { lastWake = -Infinity; } });
 }
 
 
