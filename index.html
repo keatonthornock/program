@@ -17,8 +17,8 @@
     <title>Sacrament Meeting — Ward Program</title>
 
     <link rel="manifest" href="site.webmanifest" />
-    <link rel="stylesheet" href="css/styles.css?refresh=1" />
-    <script defer src="js/app.js?refresh=1"></script>
+    <link rel="stylesheet" href="css/styles.css?refresh=3" />
+    <script defer src="js/app.js?refresh=3"></script>
   </head>
   <body>
     <header class="mast">
@@ -59,7 +59,9 @@
         target="_blank"
         rel="noopener"
         aria-label="Learn more about the Church (opens in a new tab)"
-      >Learn More</a>
+      >Learn More
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 15 15 5M5 5h10v10"/></svg>
+      </a>
       <div class="caption">
         <div class="orn" data-icon="star"></div>
         <h1 id="meeting-heading"></h1>
@@ -77,6 +79,7 @@
         </nav>
         <span id="update-status" role="status"></span>
         <div id="program-update" hidden>
+          <span class="updateBell" data-icon="bell" aria-hidden="true"></span>
           <span id="update-message"></span>
           <button id="apply-update" type="button">Refresh</button>
           <button id="dismiss-update" type="button" aria-label="Dismiss program update" data-icon="close"></button>

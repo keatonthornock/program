@@ -146,24 +146,42 @@ main > section {
 #program-update {
   display: flex;
   align-items: center;
-  gap: .35rem;
-  background: #f6eedc;
-  color: #554224;
-  border-top: 1px solid #dbcdad;
-  padding-inline: var(--pad);
-  font-size: .94rem;
+  gap: .5rem;
+  background: #f8e9c7;
+  color: #382d19;
+  border-block: 1px solid #d4b779;
+  box-shadow: inset 4px 0 #a57a32;
+  padding: 6px var(--pad);
+  font-size: 1rem;
+  font-weight: 700;
   line-height: 1.25;
+}
+.updateBell {
+  color: #785215;
 }
 #update-message {
   flex: 1;
-  padding-block: .4em;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 #apply-update {
-  color: var(--ink);
+  color: white;
+  background: var(--ink);
   font-weight: 700;
-  text-decoration: underline;
-  text-underline-offset: .2em;
-  padding-inline: .4rem;
+  border-radius: 12px;
+  padding-inline: .85em;
+}
+#apply-update:focus-visible {
+  outline-color: white;
+}
+@media (max-width: 24rem) {
+  #program-update {
+    padding-inline: 14px 6px;
+    gap: 4px;
+  }
+  .updateBell {
+    display: none;
+  }
 }
 #dismiss-update {
   display: grid;
@@ -779,28 +797,25 @@ html:has(#drawer[open]) #menu i {
   justify-content: center;
   min-height: 44px;
   max-width: calc(100% - 32px);
-  padding: .45em 1.05em;
-  border: 1.5px solid currentColor;
+  gap: .48em;
+  padding: .5em .95em .5em 1.1em;
+  border: 1px solid #fff9e3cc;
   border-radius: 999px;
-  background: transparent;
+  background: rgb(20 28 26 / 65%);
+  -webkit-backdrop-filter: blur(9px);
+  backdrop-filter: blur(9px);
   color: #fffef9;
   font: 700 .9375rem/1.25 DM, sans-serif;
+  letter-spacing: .01em;
   text-decoration: none;
-  text-shadow: 0 1px 3px #0009;
-  box-shadow: 0 1px 3px #0003;
+  box-shadow: 0 2px 8px #0002;
 }
-/* Keep a soft shadow local to the link, including over lighter seasonal art. */
-.hero .learn::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: -14px -16px;
-  pointer-events: none;
-  background: radial-gradient(ellipse closest-side, #09191885 0%, #09191880 57%, transparent 100%);
-}
-.hero .learn:hover {
-  text-decoration: underline;
-  text-underline-offset: .18em;
+.hero .learn svg {
+  width: 1.1em;
+  height: 1.1em;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: #ffe3a6;
 }
 .hero .learn:focus-visible {
   outline: 3px solid white;

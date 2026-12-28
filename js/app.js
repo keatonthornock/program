@@ -1302,21 +1302,17 @@ async function run(){
 
     const program = prepareProgram(admText, agText);
     const leadRows = leadText ? parseCSVtoRows(leadText) : null;
-    // Only the legacy Administrative section ends at the first empty row.
-    const annRows = annText === null
-      ? parseCSVtoRows(admText, { keepBlankRows: true })
-      : parseCSVtoRows(annText);
-    const calRows  = calText  ? parseCSVtoRows(calText)  : null;
-
+    const updates = { announcementsCsvUrl, calendarCsvUrl };
+    prepareUpdates(program, admText, annText, calText);
     const saved = readPosition();
     installProgram(program);
     renderLeadership(leadRows || []);
     updateAppointmentsInfoBox(findExecutiveSecretaryFromRows(leadRows));
-    renderAnnouncements(annRows, annText !== null);
+    renderAnnouncements(program.notices);
 
-    renderActivities(calRows || []);
+    renderActivities(program.events);
     restoreView(saved, program);
-    watchMeeting(program, adminCsvUrl, agendaCsvUrl);
+    watchMeeting(program, adminCsvUrl, agendaCsvUrl, updates);
 
     clearError();
 
@@ -1572,6 +1568,20 @@ function initPosition() {
     try { sessionStorage.setItem(reloadKey, JSON.stringify(state)); } catch {}
     try { history.replaceState({ ...history.state, [positionKey]: state }, ''); } catch {}
   }
+  // Home Screen apps lack the browser's reload control. Save the reading
+  // position explicitly before requesting a full reload of all sheets.
+  if (isRunningStandalone()) {
+    $('#install').onclick = () => {
+      if (!navigator.onLine) {
+        updateInstallStatus('You’re offline. Reconnect to refresh the program.');
+        return;
+      }
+      dismiss(() => {
+        remember();
+        window.location.reload();
+      });
+    };
+  }
   window.addEventListener('pagehide', remember);
   document.addEventListener('visibilitychange', () => { if (document.hidden) remember(); });
 }
@@ -1647,7 +1657,21 @@ function restoreView(saved, program) {
   });
 }
 
-function watchMeeting(initial, adminUrl, agendaUrl) {
+// Compare the same parsed entries the member can see. Keep the fallback
+// section's blank-row boundaries and ignore sync metadata and excluded rows.
+function prepareUpdates(program, adminText, annText, calText) {
+  program.dedicated = annText != null;
+  const rows = program.dedicated
+    ? parseCSVtoRows(annText)
+    : parseCSVtoRows(adminText, { keepBlankRows: true });
+  program.notices = parseAnnouncements(rows, program.dedicated);
+  program.events = parseCalendarEvents(calText ? parseCSVtoRows(calText) : []);
+  for (const event of program.events) event.calendarType ||= 'Other';
+  program.noticeKey = JSON.stringify(program.notices.map(n => [n.text, normalizeHref(n.url)]));
+  program.eventKey = JSON.stringify(program.events.map(({ lastSynced, eventId, ...visible }) => visible));
+}
+
+function watchMeeting(initial, adminUrl, agendaUrl, updates) {
   const notice = $('#program-update');
   const message = $('#update-message');
   const apply = $('#apply-update');
@@ -1697,12 +1721,32 @@ function watchMeeting(initial, adminUrl, agendaUrl) {
       show('Refreshing…');
     }
     try {
-      const results = await Promise.allSettled([
-        fetchCsvText(adminUrl, 'Admin', { retries: 0 }),
-        fetchCsvText(agendaUrl, 'Agenda', { retries: 0 }),
+      // Settle the entire batch before applying anything or scheduling another check.
+      const requests = new Map();
+      function read(url, label) {
+        if (!url) return null;
+        if (!requests.has(url)) requests.set(url, fetchCsvText(url, label, { retries: 0 }));
+        return requests.get(url);
+      }
+      const [admin, agenda, announcements, calendar] = await Promise.allSettled([
+        read(adminUrl, 'Admin'), read(agendaUrl, 'Agenda'),
+        read(updates?.announcementsCsvUrl, 'Announcements'),
+        read(updates?.calendarCsvUrl, 'Calendar'),
       ]);
-      if (results.some(r => r.status === 'rejected')) throw new Error('Incomplete update');
-      const next = prepareProgram(results[0].value, results[1].value);
+      // A page already using Administrative fallback can keep using it during
+      // an outage. Never replace a working dedicated feed with fallback data.
+      if (admin.status === 'rejected' || agenda.status === 'rejected' ||
+          calendar.status === 'rejected' || (baseline.dedicated && announcements.status === 'rejected'))
+        throw new Error('Incomplete update');
+      // A missing body is not a CSV revision. Header-only exports and explicit
+      // empty cells (including headerless announcements) can still clear a list.
+      if (announcements.value === '' || calendar.value === '')
+        throw new Error('Empty export');
+      const next = prepareProgram(admin.value, agenda.value);
+      if (updates) prepareUpdates(next, admin.value, announcements.value, calendar.value);
+      const programChanged = next.signature !== baseline.signature;
+      const noticesChanged = next.noticeKey !== baseline.noticeKey;
+      const eventsChanged = next.eventKey !== baseline.eventKey;
       if (next.start == null || !next.container.childElementCount ||
           (!next.adminMap.ward && baseline.adminMap.ward))
         throw new Error('Incomplete program');
@@ -1710,7 +1754,9 @@ function watchMeeting(initial, adminUrl, agendaUrl) {
       if (!manual && document.hidden) return;
       if (manual) {
         const place = readingPlace();
-        if (next.signature !== baseline.signature) installProgram(next);
+        if (programChanged) installProgram(next);
+        if (noticesChanged) renderAnnouncements(next.notices);
+        if (eventsChanged) renderActivities(next.events);
         baseline = next;
         displayedVersion = marker(next.signature);
         pending = dismissed = null;
@@ -1718,11 +1764,11 @@ function watchMeeting(initial, adminUrl, agendaUrl) {
         status.textContent = 'Program refreshed.';
         measure();
         returnToPlace(place, true);
-      } else if (next.signature === baseline.signature) {
+      } else if (!programChanged && !noticesChanged && !eventsChanged) {
         pending = null;
         show();
       } else {
-        pending = next.signature;
+        pending = JSON.stringify([next.signature, next.noticeKey, next.eventKey]);
         show(pending === dismissed ? '' : 'Program updated');
       }
     } catch {
@@ -1818,6 +1864,12 @@ async function handleInstallAppClick(){
 function initPwaInstall(){
   const installBtn = document.getElementById('install');
   if(!installBtn || installBtn.dataset.boundInstall === 'true') return;
+
+  if (isRunningStandalone()) {
+    installBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1 5"/></svg>Refresh program';
+    installBtn.dataset.boundInstall = 'true';
+    return;
+  }
 
   window.addEventListener('beforeinstallprompt', (event) => {
     installPromptEventSeen = true;
@@ -2116,10 +2168,9 @@ function createDivider(label) {
   return panel;
 }
 
-function renderAnnouncements(rows, dedicated = true) {
+function renderAnnouncements(notices) {
   const list = $('#announcements div');
   list.replaceChildren();
-  const notices = parseAnnouncements(rows, dedicated);
   for (const [index, { text, url }] of notices.entries()) {
     const href = normalizeHref(url);
     const next = notices[index + 1];
@@ -2218,13 +2269,19 @@ function createActivityCard(ev) {
   return card;
 }
 
-function renderActivities(rows) {
-  const events = parseCalendarEvents(rows);
-  for (const event of events) event.calendarType ||= 'Other';
+function renderActivities(events) {
   const filters = $('.filters');
   const cards = $('#cards');
-  const selected = new Set();
   const types = [...new Set(events.map((event) => event.calendarType))];
+  const selected = new Set(Array.from(
+    filters.querySelectorAll('button:not(:first-child)[aria-pressed=true]'),
+    button => button.textContent,
+  ).filter(type => types.includes(type)));
+  // Restore both disclosure levels before measuring the reader's position.
+  const previous = new Map(Array.from(cards.querySelectorAll('details'), card => [
+    card.dataset.key,
+    { open: card.open, expanded: !!card.querySelector('.more[aria-expanded=true]') },
+  ]));
   filters.replaceChildren();
   function refresh() {
     for (const [i, button] of [...filters.children].entries()) {
@@ -2259,6 +2316,12 @@ function renderActivities(rows) {
     filters.append(button);
   }
   refresh();
+  for (const card of cards.querySelectorAll('details')) {
+    const state = previous.get(card.dataset.key);
+    if (!state) continue;
+    card.open = state.open;
+    if (state.expanded) card.querySelector('.more')?.click();
+  }
 }
 
 function normalizeTel(value) {
